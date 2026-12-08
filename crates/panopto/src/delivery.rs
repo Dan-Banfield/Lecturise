@@ -19,14 +19,28 @@ struct Envelope {
     error_message: Option<String>,
 }
 
+/// Panopto sends explicit `null`s; treat them like missing fields.
+fn null_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "PascalCase", default)]
 struct Delivery {
+    #[serde(deserialize_with = "null_default")]
     session_name: String,
+    #[serde(deserialize_with = "null_default")]
     session_group_long_name: String,
     session_start_time: Option<String>,
+    #[serde(deserialize_with = "null_default")]
     duration: f64,
+    #[serde(deserialize_with = "null_default")]
     podcast_streams: Vec<Stream>,
+    #[serde(deserialize_with = "null_default")]
     streams: Vec<Stream>,
 }
 
@@ -34,6 +48,14 @@ struct Delivery {
 #[serde(rename_all = "PascalCase", default)]
 struct Stream {
     stream_url: Option<String>,
+}
+
+fn or_default(s: String, fallback: &str) -> String {
+    if s.trim().is_empty() {
+        fallback.to_string()
+    } else {
+        s
+    }
 }
 
 fn first_url(s: &[Stream]) -> Option<String> {
@@ -77,8 +99,8 @@ pub fn parse_delivery_info(json: &str) -> Result<DeliveryInfo, PanoptoError> {
         .or_else(|| first_url(&d.streams))
         .ok_or(PanoptoError::NoStream)?;
     Ok(DeliveryInfo {
-        title: d.session_name,
-        course: d.session_group_long_name,
+        title: or_default(d.session_name, "Untitled lecture"),
+        course: or_default(d.session_group_long_name, "Unsorted"),
         date: d.session_start_time.as_deref().and_then(parse_date),
         duration_secs: d.duration,
         audio_url,
@@ -126,6 +148,24 @@ mod tests {
         ));
         let other = r#"{"ErrorCode": 7, "ErrorMessage": "Boom"}"#;
         assert!(matches!(parse_delivery_info(other), Err(PanoptoError::Api(m)) if m == "Boom"));
+    }
+
+    #[test]
+    fn null_fields_get_defaults() {
+        let j = r#"{"Delivery": {"SessionName": null, "SessionGroupLongName": null,
+            "Duration": null, "SessionStartTime": null, "PodcastStreams": null,
+            "Streams": [{"StreamUrl": "https://e.test/m.m3u8"}, {"StreamUrl": null}]}}"#;
+        let i = parse_delivery_info(j).unwrap();
+        assert_eq!(i.title, "Untitled lecture");
+        assert_eq!(i.course, "Unsorted");
+        assert_eq!(i.duration_secs, 0.0);
+        assert_eq!(i.date, None);
+        assert_eq!(i.audio_url, "https://e.test/m.m3u8");
+        let none = r#"{"Delivery": {"Streams": null, "PodcastStreams": null}}"#;
+        assert!(matches!(
+            parse_delivery_info(none),
+            Err(PanoptoError::NoStream)
+        ));
     }
 
     #[test]
