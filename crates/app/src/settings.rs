@@ -174,8 +174,10 @@ mod tests {
         let s = Settings::load_from(&p).unwrap();
         let home = dirs::home_dir().unwrap();
         assert_eq!(s.library_root, home.join("Notes"));
-        let mut s = Settings::default();
-        s.library_root = "~/Saved".into();
+        let s = Settings {
+            library_root: "~/Saved".into(),
+            ..Settings::default()
+        };
         s.save_to(&p).unwrap();
         assert_eq!(Settings::load_from(&p).unwrap().library_root, home.join("Saved"));
         assert_eq!(expand_tilde(Path::new("/a/~b")), Path::new("/a/~b"));
