@@ -18,14 +18,45 @@ fn tmp_path(out: &Path) -> PathBuf {
     PathBuf::from(t)
 }
 
-pub fn ffmpeg_args(url: &str, cookie_header: &str, out: &Path) -> Vec<OsString> {
+/// Host name without scheme, port or path: `https://a.b:443/x` -> `a.b`.
+fn host_name(host: &str) -> &str {
+    let rest = host.split_once("://").map_or(host, |(_, r)| r);
+    rest.split(['/', ':']).next().unwrap_or(rest)
+}
+
+/// ffmpeg `-cookies` value: one Set-Cookie-style line per cookie, scoped to the session host so
+/// ffmpeg never sends them to another host (e.g. the audio CDN).
+fn cookies_option(session: &Session) -> String {
+    let domain = host_name(&session.host);
+    session
+        .cookies
+        .iter()
+        .map(|c| format!("{}={}; path=/; domain={domain}; secure\n", c.name, c.value))
+        .collect()
+}
+
+/// Errors with `Insecure audio URL` for plain-http inputs; local paths are allowed.
+pub fn ffmpeg_args(
+    url: &str,
+    session: &Session,
+    out: &Path,
+) -> Result<Vec<OsString>, PanoptoError> {
     let mut a: Vec<OsString> = ["-hide_banner", "-nostdin", "-y"]
         .into_iter()
         .map(OsString::from)
         .collect();
-    if url.starts_with("http://") || url.starts_with("https://") {
-        a.push("-headers".into());
-        a.push(format!("Cookie: {cookie_header}\r\n").into());
+    if url
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+    {
+        return Err(PanoptoError::Api("Insecure audio URL".into()));
+    }
+    if url
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    {
+        a.push("-cookies".into());
+        a.push(cookies_option(session).into());
     }
     for s in [
         "-i",
@@ -46,7 +77,7 @@ pub fn ffmpeg_args(url: &str, cookie_header: &str, out: &Path) -> Vec<OsString> 
         a.push(s.into());
     }
     a.push(tmp_path(out).into());
-    a
+    Ok(a)
 }
 
 /// Seconds encoded by an `out_time_us=`/`out_time_ms=` progress line (both are microseconds).
@@ -112,8 +143,9 @@ async fn run_ffmpeg(
     on_progress: impl Fn(f32) + Send,
     cancel: CancellationToken,
 ) -> Result<(), PanoptoError> {
+    let args = ffmpeg_args(url, session, out)?;
     let mut child = Command::new("ffmpeg")
-        .args(ffmpeg_args(url, &session.cookie_header(), out))
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -190,14 +222,17 @@ mod tests {
     }
 
     #[test]
-    fn args_contain_cookie_header_and_audio_only() {
+    fn args_scope_cookies_to_the_session_host() {
         let a = s(&ffmpeg_args(
-            "https://h/x.m3u8",
-            "a=1; b=2",
+            "https://cdn.example/x.m3u8",
+            &session(),
             Path::new("/o/a.wav"),
-        ));
-        let i = a.iter().position(|x| x == "-headers").unwrap();
-        assert_eq!(a[i + 1], "Cookie: a=1; b=2\r\n");
+        )
+        .unwrap());
+        assert!(!a.contains(&"-headers".to_string()));
+        let i = a.iter().position(|x| x == "-cookies").unwrap();
+        assert_eq!(a[i + 1], "a=1; path=/; domain=x; secure\n");
+        assert!(i < a.iter().position(|x| x == "-i").unwrap());
         assert!(a.contains(&"-vn".to_string()));
         assert_eq!(a.last().unwrap(), "/o/a.wav.tmp");
         let ar = a.iter().position(|x| x == "-ar").unwrap();
@@ -205,8 +240,18 @@ mod tests {
     }
 
     #[test]
-    fn local_input_has_no_headers() {
-        let a = s(&ffmpeg_args("/tmp/in.wav", "a=1", Path::new("/o/a.wav")));
+    fn plain_http_url_is_rejected() {
+        let e = ffmpeg_args("http://h/x.m3u8", &session(), Path::new("/o/a.wav")).unwrap_err();
+        assert!(
+            matches!(&e, PanoptoError::Api(m) if m == "Insecure audio URL"),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn local_input_has_no_cookies() {
+        let a = s(&ffmpeg_args("/tmp/in.wav", &session(), Path::new("/o/a.wav")).unwrap());
+        assert!(!a.contains(&"-cookies".to_string()));
         assert!(!a.contains(&"-headers".to_string()));
     }
 
