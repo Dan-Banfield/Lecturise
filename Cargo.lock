@@ -1681,6 +1681,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "gdkx11"
+version = "0.18.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3caa00e14351bebbc8183b3c36690327eb77c49abc2268dd4bd36b856db3fbfe"
+dependencies = [
+ "gdk",
+ "gdkx11-sys",
+ "gio",
+ "glib",
+ "libc",
+ "x11",
+]
+
+[[package]]
 name = "gdkx11-sys"
 version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2548,12 +2562,14 @@ dependencies = [
  "serde",
  "serde_json",
  "summarise",
+ "tao",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "toml 0.9.12+spec-1.1.0",
  "transcribe",
+ "wry",
 ]
 
 [[package]]
@@ -6209,6 +6225,7 @@ dependencies = [
  "dirs",
  "dpi",
  "dunce",
+ "gdkx11",
  "gtk",
  "html5ever",
  "http",
@@ -6237,6 +6254,7 @@ dependencies = [
  "windows",
  "windows-core 0.61.2",
  "windows-version",
+ "x11-dl",
 ]
 
 [[package]]

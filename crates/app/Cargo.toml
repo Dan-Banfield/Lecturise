@@ -12,12 +12,14 @@ dioxus.workspace = true
 dirs.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["time", "sync"] }
+tokio = { workspace = true, features = ["time", "sync", "process"] }
 tokio-util.workspace = true
 chrono.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 cookie = "0.18"
+tao = "0.34"
+wry = "0.53"
 toml.workspace = true
 library = { path = "../library" }
 panopto = { path = "../panopto" }
