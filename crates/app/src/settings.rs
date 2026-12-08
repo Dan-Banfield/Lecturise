@@ -1,0 +1,155 @@
+//! User settings persisted at `~/.config/lecturise/settings.toml`.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+pub const DEFAULT_HOST: &str = "https://newcastle.cloud.panopto.eu";
+pub const DEFAULT_BACKGROUND: &str =
+    "Second-year Computer Science undergraduate (Newcastle University)";
+pub const MODEL_DEFAULT: &str = "large-v3-turbo-q5_0";
+pub const MODEL_TINY: &str = "tiny";
+
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    #[error("could not read settings: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("settings file is corrupt: {0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("could not encode settings: {0}")]
+    Encode(#[from] toml::ser::Error),
+    #[error("no config directory available on this system")]
+    NoConfigDir,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub host: String,
+    pub library_root: PathBuf,
+    pub language: Option<String>,
+    pub doc_language_english: bool,
+    pub keep_audio: bool,
+    /// `"large-v3-turbo-q5_0"` (default) or `"tiny"`.
+    pub whisper_model: String,
+    pub background_default: String,
+    pub background_per_course: BTreeMap<String, String>,
+    pub claude_bin: PathBuf,
+    pub claude_model: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            host: DEFAULT_HOST.to_string(),
+            library_root: dirs::home_dir().unwrap_or_default().join("Lectures"),
+            language: None,
+            doc_language_english: true,
+            keep_audio: false,
+            whisper_model: MODEL_DEFAULT.to_string(),
+            background_default: DEFAULT_BACKGROUND.to_string(),
+            background_per_course: BTreeMap::new(),
+            claude_bin: PathBuf::from("claude"),
+            claude_model: None,
+        }
+    }
+}
+
+impl Settings {
+    pub fn path() -> Result<PathBuf, SettingsError> {
+        Ok(dirs::config_dir()
+            .ok_or(SettingsError::NoConfigDir)?
+            .join("lecturise")
+            .join("settings.toml"))
+    }
+
+    /// Defaults when the file is missing; an error only when it is unreadable or corrupt.
+    pub fn load() -> Result<Self, SettingsError> {
+        Self::load_from(&Self::path()?)
+    }
+
+    pub fn save(&self) -> Result<(), SettingsError> {
+        self.save_to(&Self::path()?)
+    }
+
+    pub fn load_from(path: &Path) -> Result<Self, SettingsError> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Ok(toml::from_str(&text)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn save_to(&self, path: &Path) -> Result<(), SettingsError> {
+        let text = toml::to_string_pretty(self)?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        library::write_atomic(path, text.as_bytes())?;
+        Ok(())
+    }
+
+    /// Background level for a course: its override, else the default.
+    #[allow(dead_code)] // used by the generation flow in a later task
+    pub fn background_for(&self, course: &str) -> &str {
+        self.background_per_course
+            .get(course)
+            .map_or(self.background_default.as_str(), String::as_str)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_default_host_and_background() {
+        let s = Settings::default();
+        assert_eq!(s.host, "https://newcastle.cloud.panopto.eu");
+        assert_eq!(
+            s.background_default,
+            "Second-year Computer Science undergraduate (Newcastle University)"
+        );
+        assert_eq!(s.whisper_model, "large-v3-turbo-q5_0");
+        assert!(s.library_root.ends_with("Lectures"));
+    }
+
+    #[test]
+    fn settings_roundtrip_toml() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub").join("settings.toml");
+        let mut s = Settings {
+            keep_audio: true,
+            language: Some("en".into()),
+            claude_model: Some("sonnet".into()),
+            whisper_model: MODEL_TINY.into(),
+            ..Settings::default()
+        };
+        s.background_per_course
+            .insert("COMP2".into(), "Final year".into());
+        s.save_to(&path).unwrap();
+        assert_eq!(Settings::load_from(&path).unwrap(), s);
+    }
+
+    #[test]
+    fn missing_file_gives_defaults_and_corrupt_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        assert_eq!(Settings::load_from(&path).unwrap(), Settings::default());
+        std::fs::write(&path, "host = [not toml").unwrap();
+        assert!(matches!(
+            Settings::load_from(&path),
+            Err(SettingsError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn background_for_override_and_fallback() {
+        let mut s = Settings::default();
+        s.background_per_course
+            .insert("MATH1".into(), "First-year maths".into());
+        assert_eq!(s.background_for("MATH1"), "First-year maths");
+        assert_eq!(s.background_for("OTHER"), s.background_default);
+    }
+}

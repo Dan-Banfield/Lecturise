@@ -1,0 +1,121 @@
+//! App stylesheet, injected into the webview head at launch.
+
+pub const APP_CSS: &str = r#"
+:root {
+  color-scheme: light dark;
+  --accent: #5b6cff;
+  --accent-hover: #4a5af0;
+  --on-accent: #ffffff;
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --sidebar: #eceef2;
+  --border: #e1e4ea;
+  --text: #1c1f26;
+  --muted: #6a7080;
+  --hover: rgba(91, 108, 255, 0.08);
+  --active: rgba(91, 108, 255, 0.14);
+  --warn-bg: #fff6e5;
+  --warn-border: #f0d9a8;
+  --warn-text: #6b4a00;
+  --ok: #1d7a46;
+  --err: #b3261e;
+  --s1: 8px; --s2: 16px; --s3: 24px; --s4: 32px; --s5: 40px;
+  --radius: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent: #7c89ff;
+    --accent-hover: #939eff;
+    --on-accent: #101322;
+    --bg: #15171c;
+    --surface: #1d2027;
+    --sidebar: #181a20;
+    --border: #2b2f39;
+    --text: #e6e8ee;
+    --muted: #9399a8;
+    --hover: rgba(124, 137, 255, 0.10);
+    --active: rgba(124, 137, 255, 0.18);
+    --warn-bg: #2b2415;
+    --warn-border: #5a4a22;
+    --warn-text: #f0d9a8;
+    --ok: #5fcf8b;
+    --err: #ff8a80;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+#main { height: 100%; }
+.app { display: flex; height: 100vh; }
+
+.sidebar {
+  width: 220px; flex: none;
+  background: var(--sidebar);
+  border-right: 1px solid var(--border);
+  padding: var(--s3) var(--s2);
+  display: flex; flex-direction: column; gap: 4px;
+}
+.brand { font-weight: 650; font-size: 17px; letter-spacing: -0.01em; padding: 0 var(--s1) var(--s2); }
+.nav-item {
+  all: unset; box-sizing: border-box; cursor: pointer;
+  padding: var(--s1) 12px; border-radius: 8px; color: var(--muted);
+  transition: background 120ms, color 120ms;
+}
+.nav-item:hover { background: var(--hover); color: var(--text); }
+.nav-item.active { background: var(--active); color: var(--text); font-weight: 600; }
+
+.content { flex: 1; min-width: 0; overflow-y: auto; padding: var(--s4) var(--s5); }
+.screen { max-width: 760px; margin: 0 auto; }
+h1 { font-size: 24px; letter-spacing: -0.015em; margin: 0 0 var(--s3); }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: var(--s3) 0 var(--s1); font-weight: 600; }
+h2:first-child { margin-top: 0; }
+.muted { color: var(--muted); }
+small.muted { font-size: 13px; }
+
+.card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: var(--s3);
+}
+.empty { text-align: center; padding: var(--s5) var(--s3); }
+.empty-title { font-size: 17px; font-weight: 600; margin: 0 0 4px; }
+.empty p { margin: 0; }
+
+.banner {
+  max-width: 760px; margin: 0 auto var(--s3);
+  background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-text);
+  border-radius: var(--radius); padding: var(--s2) var(--s3);
+}
+.banner ul { margin: var(--s1) 0 0; padding-left: 20px; }
+.banner p { margin: 4px 0 0; }
+.banner code { font-weight: 600; }
+
+.form { display: flex; flex-direction: column; gap: var(--s2); }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field > span { font-weight: 550; }
+input:not([type=checkbox]), select, textarea {
+  font: inherit; color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; width: 100%;
+}
+textarea { resize: vertical; }
+.check { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.check input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+
+button.primary {
+  font: inherit; font-weight: 600; cursor: pointer; border: 0; border-radius: 8px;
+  padding: 8px var(--s3); background: var(--accent); color: var(--on-accent);
+  transition: background 120ms;
+}
+button.primary:hover { background: var(--accent-hover); }
+.actions { display: flex; align-items: center; gap: var(--s2); margin-top: var(--s1); }
+.ok { color: var(--ok); }
+.err { color: var(--err); }
+
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: 0; border-color: var(--accent); }
+"#;
