@@ -9,7 +9,10 @@ mod sections;
 
 pub use coverage::{COVERAGE_SCHEMA, Coverage, CoverageIssue, coverage};
 pub use outline::{OUTLINE_SCHEMA, Outline, OutlineSection, PrimerPlan, Term, outline};
-pub use pipeline::{GenEvent, GenStore, assemble, generate};
+pub use pipeline::{
+    CLOSING_FILE, COVERAGE_FILE, GenEvent, GenStore, OUTLINE_FILE, PRIMERS_FILE, SECTION_PREFIX,
+    assemble, generate,
+};
 pub use prompts::STYLE_GUIDE;
 pub use runner::{ClaudeRequest, CliRunner, Runner};
 pub use sections::{primers, section};

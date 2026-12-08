@@ -18,13 +18,15 @@ pub enum GenEvent {
     Fixing { sections: Vec<usize> },
 }
 
-const OUTLINE_FILE: &str = "outline.json";
-const PRIMERS_FILE: &str = "primers.lmd";
-const CLOSING_FILE: &str = "closing.lmd";
-const COVERAGE_FILE: &str = "coverage.json";
+pub const OUTLINE_FILE: &str = "outline.json";
+pub const PRIMERS_FILE: &str = "primers.lmd";
+pub const CLOSING_FILE: &str = "closing.lmd";
+pub const COVERAGE_FILE: &str = "coverage.json";
+/// Per-section files are named `section-NN.lmd`.
+pub const SECTION_PREFIX: &str = "section-";
 
 fn section_file(index: usize) -> String {
-    format!("section-{index:02}.lmd")
+    format!("{SECTION_PREFIX}{index:02}.lmd")
 }
 
 /// Intermediate outputs of a run, in `<lecture dir>/gen/`. A pass whose file exists is skipped.
@@ -56,7 +58,7 @@ impl GenStore {
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return Ok(()) };
         for entry in entries {
             let name = entry?.file_name().to_string_lossy().into_owned();
-            if name.starts_with("section-") || [PRIMERS_FILE, CLOSING_FILE, COVERAGE_FILE].contains(&name.as_str()) {
+            if name.starts_with(SECTION_PREFIX) || [PRIMERS_FILE, CLOSING_FILE, COVERAGE_FILE].contains(&name.as_str()) {
                 self.remove(&name)?;
             }
         }

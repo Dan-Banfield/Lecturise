@@ -519,16 +519,16 @@ pub fn reset_from(dir: &Path, step: Step) -> Result<(), LibraryError> {
             if let Ok(entries) = std::fs::read_dir(&gen_dir) {
                 for entry in entries.flatten() {
                     let name = entry.file_name().to_string_lossy().into_owned();
-                    if name.starts_with("section-") {
+                    if name.starts_with(summarise::SECTION_PREFIX) {
                         remove(&name)?;
                     }
                 }
             }
-            remove("primers.lmd")?;
-            remove("closing.lmd")?;
-            remove("coverage.json")?;
+            remove(summarise::PRIMERS_FILE)?;
+            remove(summarise::CLOSING_FILE)?;
+            remove(summarise::COVERAGE_FILE)?;
         }
-        Step::Coverage => remove("coverage.json")?,
+        Step::Coverage => remove(summarise::COVERAGE_FILE)?,
         Step::Render => {}
     }
     meta.save(dir)?;
