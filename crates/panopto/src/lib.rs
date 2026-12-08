@@ -20,6 +20,8 @@ pub enum PanoptoError {
     NotAuthorized,
     #[error("This lecture has no audio or video stream")]
     NoStream,
+    #[error("Saved sign-in is unreadable — sign in again")]
+    CorruptSession,
     #[error("Panopto error: {0}")]
     Api(String),
     #[error("Network error: {0}")]

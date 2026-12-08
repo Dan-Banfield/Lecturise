@@ -6,7 +6,7 @@ use std::path::Path;
 
 pub const AUTH_COOKIE: &str = ".ASPXAUTH";
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct StoredCookie {
     pub name: String,
     pub value: String,
@@ -14,6 +14,16 @@ pub struct StoredCookie {
     pub path: String,
     pub secure: bool,
     pub expires: Option<i64>,
+}
+
+impl std::fmt::Debug for StoredCookie {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredCookie")
+            .field("name", &self.name)
+            .field("value", &"<redacted>")
+            .field("domain", &self.domain)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Cookies captured from the SSO webview. Deliberately not `Debug`-printable
@@ -36,7 +46,10 @@ impl std::fmt::Debug for Session {
 impl Session {
     pub fn load(path: &Path) -> Result<Option<Session>, PanoptoError> {
         match fs::read(path) {
-            Ok(b) => Ok(Some(serde_json::from_slice(&b)?)),
+            // Parse errors can quote cookie values; never forward them.
+            Ok(b) => serde_json::from_slice(&b)
+                .map(Some)
+                .map_err(|_| PanoptoError::CorruptSession),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.into()),
         }
@@ -101,7 +114,10 @@ mod tests {
             secure: true,
             expires: None,
         };
-        Session { host: "https://x.panopto.eu".into(), cookies: vec![c("a", "1"), c("b", "2")] }
+        Session {
+            host: "https://x.panopto.eu".into(),
+            cookies: vec![c("a", "1"), c("b", "2")],
+        }
     }
 
     #[test]
@@ -119,6 +135,20 @@ mod tests {
         assert_eq!(Session::load(&p).unwrap().unwrap(), sess());
     }
 
+    #[test]
+    fn corrupt_session_error_has_no_secret() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("session.json");
+        fs::write(
+            &p,
+            r#"{"host":"h","cookies":[{"name":"a","value":"SECRETVAL","domain":"d","path":"/","secure":true,"expires":"SECRETVAL"}]}"#,
+        )
+        .unwrap();
+        let e = Session::load(&p).unwrap_err();
+        assert!(!e.to_string().contains("SECRETVAL"));
+        assert!(!format!("{e:?}").contains("SECRETVAL"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn session_file_is_0600() {
@@ -126,6 +156,9 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("session.json");
         sess().save(&p).unwrap();
-        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 }

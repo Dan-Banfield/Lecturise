@@ -112,12 +112,18 @@ mod tests {
     #[test]
     fn no_streams_is_error() {
         let j = r#"{"Delivery": {"SessionName": "x", "Duration": 1.0}}"#;
-        assert!(matches!(parse_delivery_info(j), Err(PanoptoError::NoStream)));
+        assert!(matches!(
+            parse_delivery_info(j),
+            Err(PanoptoError::NoStream)
+        ));
     }
 
     #[test]
     fn error_body_is_not_authorized() {
-        assert!(matches!(parse_delivery_info(ERR), Err(PanoptoError::NotAuthorized)));
+        assert!(matches!(
+            parse_delivery_info(ERR),
+            Err(PanoptoError::NotAuthorized)
+        ));
         let other = r#"{"ErrorCode": 7, "ErrorMessage": "Boom"}"#;
         assert!(matches!(parse_delivery_info(other), Err(PanoptoError::Api(m)) if m == "Boom"));
     }

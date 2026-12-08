@@ -20,7 +20,7 @@ fn is_guid(s: &str) -> bool {
 pub fn parse_lecture_url(url: &str) -> Result<LectureRef, PanoptoError> {
     let bad = || PanoptoError::BadUrl(url.to_string());
     let u = Url::parse(url.trim()).map_err(|_| bad())?;
-    if !matches!(u.scheme(), "http" | "https") {
+    if u.scheme() != "https" {
         return Err(bad());
     }
     let path = u.path().to_ascii_lowercase();
@@ -38,7 +38,10 @@ pub fn parse_lecture_url(url: &str) -> Result<LectureRef, PanoptoError> {
         Some(p) => format!("{}://{host}:{p}", u.scheme()),
         None => format!("{}://{host}", u.scheme()),
     };
-    Ok(LectureRef { host, delivery_id: id })
+    Ok(LectureRef {
+        host,
+        delivery_id: id,
+    })
 }
 
 #[cfg(test)]
@@ -75,8 +78,20 @@ mod tests {
     }
 
     #[test]
+    fn rejects_http_scheme() {
+        let u = format!("http://x.panopto.eu/Panopto/Pages/Viewer.aspx?id={ID}");
+        assert!(matches!(
+            parse_lecture_url(&u),
+            Err(PanoptoError::BadUrl(_))
+        ));
+    }
+
+    #[test]
     fn rejects_other_paths() {
         let u = format!("https://x.panopto.eu/Panopto/Pages/Home.aspx?id={ID}");
-        assert!(matches!(parse_lecture_url(&u), Err(PanoptoError::BadUrl(_))));
+        assert!(matches!(
+            parse_lecture_url(&u),
+            Err(PanoptoError::BadUrl(_))
+        ));
     }
 }
