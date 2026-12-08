@@ -57,7 +57,7 @@ impl Default for Settings {
 }
 
 /// Replaces a leading `~` with the home directory (`~` alone or `~/...`).
-fn expand_tilde(p: &Path) -> PathBuf {
+pub fn expand_tilde(p: &Path) -> PathBuf {
     match (p.strip_prefix("~"), dirs::home_dir()) {
         (Ok(rest), Some(home)) => home.join(rest),
         _ => p.to_path_buf(),
@@ -65,6 +65,11 @@ fn expand_tilde(p: &Path) -> PathBuf {
 }
 
 impl Settings {
+    /// Expands `~` in paths so the in-memory settings match what is saved and loaded.
+    pub fn normalize(&mut self) {
+        self.library_root = expand_tilde(&self.library_root);
+    }
+
     pub fn path() -> Result<PathBuf, SettingsError> {
         Ok(dirs::config_dir()
             .ok_or(SettingsError::NoConfigDir)?
@@ -85,7 +90,7 @@ impl Settings {
         match std::fs::read_to_string(path) {
             Ok(text) => {
                 let mut s: Self = toml::from_str(&text)?;
-                s.library_root = expand_tilde(&s.library_root);
+                s.normalize();
                 Ok(s)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
@@ -95,7 +100,7 @@ impl Settings {
 
     pub fn save_to(&self, path: &Path) -> Result<(), SettingsError> {
         let mut expanded = self.clone();
-        expanded.library_root = expand_tilde(&self.library_root);
+        expanded.normalize();
         let text = toml::to_string_pretty(&expanded)?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -181,5 +186,15 @@ mod tests {
         s.save_to(&p).unwrap();
         assert_eq!(Settings::load_from(&p).unwrap().library_root, home.join("Saved"));
         assert_eq!(expand_tilde(Path::new("/a/~b")), Path::new("/a/~b"));
+    }
+
+    #[test]
+    fn normalize_expands_in_memory_settings() {
+        let mut s = Settings {
+            library_root: "~/Mem".into(),
+            ..Settings::default()
+        };
+        s.normalize();
+        assert_eq!(s.library_root, dirs::home_dir().unwrap().join("Mem"));
     }
 }

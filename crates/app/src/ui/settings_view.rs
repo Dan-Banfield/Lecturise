@@ -37,6 +37,7 @@ pub fn SettingsView() -> Element {
     let save = move |_| {
         let mut next = draft.peek().clone();
         next.background_per_course = parse_overrides(&overrides.peek());
+        next.normalize();
         match next.save() {
             Ok(()) => {
                 crate::protocol::set_library_root(next.library_root.clone());
