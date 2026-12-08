@@ -1,0 +1,16 @@
+---
+source: crates/lmd/tests/render.rs
+expression: body_markup(&html)
+---
+<body data-lecture="lec-1">
+<main class="doc">
+<p class="doc-meta">CSC2024 &middot; 2026-12-08 &middot; 50:12 &middot; <a href="https://newcastle.cloud.panopto.eu/Panopto/Pages/Viewer.aspx?id=abc">Source recording</a></p>
+<h1>Sorting</h1>
+<p>Merge sort splits the input in half.</p>
+<div class="w" data-kind="quiz" data-id="w1" data-props="{&quot;answer&quot;:1,&quot;explanations&quot;:[&quot;Too fast.&quot;,&quot;Correct.&quot;],&quot;options&quot;:[&quot;O(n)&quot;,&quot;O(n log n)&quot;],&quot;question&quot;:&quot;Worst-case time of merge sort?&quot;}"></div>
+<h2 id="key-terms">Key terms</h2>
+<p>A <em>stable</em> sort preserves the order of equal keys.</p>
+<div class="w" data-kind="flashcards" data-id="w2" data-props="{&quot;cards&quot;:[{&quot;back&quot;:&quot;Keeps equal keys in order.&quot;,&quot;front&quot;:&quot;Stable sort?&quot;,&quot;id&quot;:&quot;stable&quot;},{&quot;back&quot;:&quot;O(1) extra space.&quot;,&quot;front&quot;:&quot;In-place?&quot;,&quot;id&quot;:&quot;inplace&quot;}]}"></div>
+<p>That is all for today.</p>
+</main>
+<div id="lec-end"></div>
