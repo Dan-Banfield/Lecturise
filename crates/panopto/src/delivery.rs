@@ -19,28 +19,33 @@ struct Envelope {
     error_message: Option<String>,
 }
 
-/// Panopto sends explicit `null`s; treat them like missing fields.
-fn null_default<'de, D, T>(d: D) -> Result<T, D::Error>
+/// Panopto sends explicit `null`s and, across tenants, differently typed metadata; treat a null
+/// or unexpected type like a missing field so cosmetic metadata never fails a job.
+fn lenient<'de, D, T>(d: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
-    T: Default + Deserialize<'de>,
+    T: Default + serde::de::DeserializeOwned,
 {
-    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
+
+/// Seconds between 1601-01-01 (the epoch of Panopto's numeric start times) and 1970-01-01.
+const SECS_1601_TO_1970: f64 = 11_644_473_600.0;
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "PascalCase", default)]
 struct Delivery {
-    #[serde(deserialize_with = "null_default")]
+    #[serde(deserialize_with = "lenient")]
     session_name: String,
-    #[serde(deserialize_with = "null_default")]
+    #[serde(deserialize_with = "lenient")]
     session_group_long_name: String,
-    session_start_time: Option<String>,
-    #[serde(deserialize_with = "null_default")]
+    session_start_time: serde_json::Value,
+    #[serde(deserialize_with = "lenient")]
     duration: f64,
-    #[serde(deserialize_with = "null_default")]
+    #[serde(deserialize_with = "lenient")]
     podcast_streams: Vec<Stream>,
-    #[serde(deserialize_with = "null_default")]
+    #[serde(deserialize_with = "lenient")]
     streams: Vec<Stream>,
 }
 
@@ -82,6 +87,18 @@ fn parse_date(s: &str) -> Option<NaiveDate> {
         .or_else(|| s.get(..10).and_then(|d| d.parse().ok()))
 }
 
+/// Start time arrives either as a date string or as seconds since 1601-01-01.
+fn start_date(v: &serde_json::Value) -> Option<NaiveDate> {
+    match v {
+        serde_json::Value::String(s) => parse_date(s),
+        serde_json::Value::Number(n) => {
+            let unix = n.as_f64()? - SECS_1601_TO_1970;
+            Some(DateTime::from_timestamp(unix as i64, 0)?.date_naive())
+        }
+        _ => None,
+    }
+}
+
 pub fn parse_delivery_info(json: &str) -> Result<DeliveryInfo, PanoptoError> {
     let env: Envelope = serde_json::from_str(json)?;
     let Some(d) = env.delivery else {
@@ -101,7 +118,7 @@ pub fn parse_delivery_info(json: &str) -> Result<DeliveryInfo, PanoptoError> {
     Ok(DeliveryInfo {
         title: or_default(d.session_name, "Untitled lecture"),
         course: or_default(d.session_group_long_name, "Unsorted"),
-        date: d.session_start_time.as_deref().and_then(parse_date),
+        date: start_date(&d.session_start_time),
         duration_secs: d.duration,
         audio_url,
     })
@@ -166,6 +183,28 @@ mod tests {
             parse_delivery_info(none),
             Err(PanoptoError::NoStream)
         ));
+    }
+
+    #[test]
+    fn numeric_start_time_is_seconds_since_1601() {
+        // Shape seen live on recap.cloud.panopto.eu (Newcastle).
+        let j = r#"{"Delivery": {"SessionName": "L1", "SessionStartTime": 13436271301.204063,
+            "Streams": [{"StreamUrl": "https://e.test/m.m3u8"}]}}"#;
+        let i = parse_delivery_info(j).unwrap();
+        assert_eq!(i.date, NaiveDate::from_ymd_opt(2026, 10, 12));
+    }
+
+    #[test]
+    fn oddly_typed_metadata_does_not_fail_the_job() {
+        let j = r#"{"Delivery": {"SessionName": 42, "SessionGroupLongName": {"x": 1},
+            "Duration": "3600", "SessionStartTime": true,
+            "Streams": [{"StreamUrl": "https://e.test/m.m3u8"}]}}"#;
+        let i = parse_delivery_info(j).unwrap();
+        assert_eq!(i.title, "Untitled lecture");
+        assert_eq!(i.course, "Unsorted");
+        assert_eq!(i.duration_secs, 0.0);
+        assert_eq!(i.date, None);
+        assert_eq!(i.audio_url, "https://e.test/m.m3u8");
     }
 
     #[test]
