@@ -5,6 +5,7 @@
 //! Exit codes: 0 session saved, 2 window closed by the user, 1 error or timeout (message on
 //! stderr, never cookie values).
 
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -27,15 +28,20 @@ pub struct SigninArgs {
 }
 
 /// `args` excludes the program name. `None` = not a sign-in invocation (launch the app).
-pub fn parse_args(args: &[String]) -> Option<Result<SigninArgs, String>> {
-    if args.first().map(String::as_str) != Some("--signin") {
+pub fn parse_args(args: &[OsString]) -> Option<Result<SigninArgs, String>> {
+    if args.first().map(OsString::as_os_str) != Some(OsStr::new("--signin")) {
         return None;
     }
     Some(match args {
-        [_, host, flag, out] if flag == "--out" && !host.starts_with("--") => Ok(SigninArgs {
-            host: host.trim_end_matches('/').to_string(),
-            out: PathBuf::from(out),
-        }),
+        [_, host, flag, out] if flag.as_os_str() == OsStr::new("--out") => {
+            match host.to_str().filter(|h| !h.starts_with("--")) {
+                Some(host) => Ok(SigninArgs {
+                    host: host.trim_end_matches('/').to_string(),
+                    out: PathBuf::from(out),
+                }),
+                None => Err(USAGE.to_string()),
+            }
+        }
         _ => Err(USAGE.to_string()),
     })
 }
@@ -112,8 +118,11 @@ fn clear_host_cookies(webview: &WebView, host: &str) -> Option<String> {
     before
 }
 
+/// Prefix of every message meant for the user; the parent shows only these lines.
+pub const MSG_PREFIX: &str = "lecturise-signin: ";
+
 fn fail(msg: &str) -> ! {
-    eprintln!("{msg}");
+    eprintln!("{MSG_PREFIX}{msg}");
     std::process::exit(1)
 }
 
@@ -167,6 +176,8 @@ pub fn run(args: SigninArgs) -> ! {
     }
 
     let deadline = Instant::now() + SIGNIN_TIMEOUT;
+    #[cfg(unix)]
+    let parent = std::os::unix::process::parent_id();
     event_loop.run(move |event, _, flow| {
         // Keep the window, context and webview alive for the whole loop.
         let _keep = (&window, &context);
@@ -177,8 +188,14 @@ pub fn run(args: SigninArgs) -> ! {
             } => *flow = ControlFlow::ExitWithCode(2),
             Event::NewEvents(StartCause::Init | StartCause::ResumeTimeReached { .. }) => {
                 *flow = ControlFlow::WaitUntil(Instant::now() + POLL_EVERY);
+                #[cfg(unix)]
+                if std::os::unix::process::parent_id() != parent {
+                    eprintln!("{MSG_PREFIX}the app exited");
+                    *flow = ControlFlow::ExitWithCode(1);
+                    return;
+                }
                 if Instant::now() >= deadline {
-                    eprintln!("sign-in timed out after 10 minutes");
+                    eprintln!("{MSG_PREFIX}sign-in timed out after 10 minutes");
                     *flow = ControlFlow::ExitWithCode(1);
                     return;
                 }
@@ -187,7 +204,7 @@ pub fn run(args: SigninArgs) -> ! {
                     *flow = match session.save(&out) {
                         Ok(()) => ControlFlow::ExitWithCode(0),
                         Err(e) => {
-                            eprintln!("could not save the session: {e}");
+                            eprintln!("{MSG_PREFIX}could not save the session: {e}");
                             ControlFlow::ExitWithCode(1)
                         }
                     };
@@ -270,8 +287,30 @@ mod tests {
         assert!(!domain_matches("notpanopto.eu", "panopto.eu"));
     }
 
-    fn argv(a: &[&str]) -> Vec<String> {
-        a.iter().map(|s| s.to_string()).collect()
+    fn argv(a: &[&str]) -> Vec<OsString> {
+        a.iter().map(OsString::from).collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_args_do_not_panic() {
+        use std::os::unix::ffi::OsStringExt;
+        let bad = OsString::from_vec(vec![0xff, 0xfe]);
+        assert_eq!(parse_args(std::slice::from_ref(&bad)), None);
+        let a = [
+            OsString::from("--signin"),
+            OsString::from("https://h"),
+            OsString::from("--out"),
+            bad,
+        ];
+        assert!(matches!(parse_args(&a), Some(Ok(_))));
+        let a = [
+            OsString::from("--signin"),
+            OsString::from_vec(vec![0xff]),
+            "--out".into(),
+            "x".into(),
+        ];
+        assert!(matches!(parse_args(&a), Some(Err(_))));
     }
 
     #[test]

@@ -57,9 +57,15 @@ fn classify_exit(code: Option<i32>) -> ChildEnd {
     }
 }
 
-/// The last few lines of the child's stderr, for the error message.
+/// The last few lines the child meant for the user (prefixed), prefix stripped. GTK/WebKit
+/// noise on stderr is never shown.
 fn stderr_tail(stderr: &str) -> String {
-    let lines: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+    let lines: Vec<&str> = stderr
+        .lines()
+        .filter_map(|l| l.strip_prefix(crate::signin_child::MSG_PREFIX))
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
     let from = lines.len().saturating_sub(3);
     let tail = lines[from..].join(" ");
     if tail.is_empty() {
@@ -184,7 +190,11 @@ mod tests {
 
     #[test]
     fn stderr_tail_keeps_last_lines() {
-        assert_eq!(stderr_tail("a\nb\n\nc\nd\n"), "b c d");
+        let p = crate::signin_child::MSG_PREFIX;
+        let noisy =
+            format!("(WebKit:1): Gtk-WARNING noise\n{p}a\n{p}b\n\nGLib noise\n{p}c\n{p}d\n");
+        assert_eq!(stderr_tail(&noisy), "b c d");
+        assert_eq!(stderr_tail("only noise\n"), "sign-in failed");
         assert_eq!(stderr_tail(""), "sign-in failed");
     }
 }

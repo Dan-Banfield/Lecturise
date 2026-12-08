@@ -13,7 +13,7 @@ use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
 
 fn main() {
     // `--signin` runs the SSO window as a separate, non-Dioxus process (see `signin_child`).
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if let Some(parsed) = signin_child::parse_args(&args) {
         match parsed {
             Ok(a) => signin_child::run(a),
