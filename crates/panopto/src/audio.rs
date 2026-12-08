@@ -35,7 +35,7 @@ fn cookies_option(session: &Session) -> String {
         .collect()
 }
 
-/// Errors with `Insecure audio URL` for plain-http inputs; local paths are allowed.
+/// Errors with `Insecure audio URL` unless the input is `https://` or a local path.
 pub fn ffmpeg_args(
     url: &str,
     session: &Session,
@@ -45,16 +45,15 @@ pub fn ffmpeg_args(
         .into_iter()
         .map(OsString::from)
         .collect();
-    if url
-        .get(..7)
-        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
-    {
+    let remote = url
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"));
+    // Allow-list: https only. Any other scheme (http, hls+http, crypto+http, ...) is refused;
+    // only scheme-less local paths pass, for tests and local files.
+    if !remote && url.contains(':') {
         return Err(PanoptoError::Api("Insecure audio URL".into()));
     }
-    if url
-        .get(..8)
-        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
-    {
+    if remote {
         a.push("-cookies".into());
         a.push(cookies_option(session).into());
     }
@@ -90,7 +89,7 @@ pub fn parse_progress_line(line: &str) -> Option<f64> {
     Some(us as f64 / 1_000_000.0)
 }
 
-fn classify_ffmpeg_failure(stderr: &str) -> PanoptoError {
+fn classify_ffmpeg_failure(stderr: &str, session: &Session) -> PanoptoError {
     if [
         "401 Unauthorized",
         "HTTP error 401",
@@ -102,7 +101,15 @@ fn classify_ffmpeg_failure(stderr: &str) -> PanoptoError {
     {
         return PanoptoError::NotAuthorized;
     }
-    let lines: Vec<&str> = stderr.lines().filter(|l| !l.contains("Cookie")).collect();
+    let secret = |l: &str| {
+        l.contains("Cookie")
+            || l.contains("domain=")
+            || session
+                .cookies
+                .iter()
+                .any(|c| !c.value.is_empty() && l.contains(&c.value))
+    };
+    let lines: Vec<&str> = stderr.lines().filter(|l| !secret(l)).collect();
     let tail = &lines[lines.len().saturating_sub(5)..];
     PanoptoError::Api(tail.join("\n"))
 }
@@ -208,7 +215,7 @@ async fn run_ffmpeg(
         on_progress(1.0);
         Ok(())
     } else {
-        Err(classify_ffmpeg_failure(&stderr_text))
+        Err(classify_ffmpeg_failure(&stderr_text, session))
     }
 }
 
@@ -249,6 +256,38 @@ mod tests {
     }
 
     #[test]
+    fn only_https_is_allowed() {
+        for u in [
+            "hls+http://h/x",
+            "crypto+http://h/x",
+            "ftp://h/x",
+            "file:///x",
+            "tcp://h:1",
+        ] {
+            let e = ffmpeg_args(u, &session(), Path::new("/o/a.wav")).unwrap_err();
+            assert!(
+                matches!(&e, PanoptoError::Api(m) if m == "Insecure audio URL"),
+                "{u}"
+            );
+        }
+        assert!(ffmpeg_args("https://h/x", &session(), Path::new("/o/a.wav")).is_ok());
+    }
+
+    #[test]
+    fn failure_tail_drops_domain_and_cookie_value_lines() {
+        let mut s = session();
+        s.cookies[0].value = "TOPSECRETVALUE".into();
+        let e = classify_ffmpeg_failure(
+            "ok1\nset a=TOPSECRETVALUE; path=/\nx; domain=x; secure\nok2",
+            &s,
+        );
+        let PanoptoError::Api(m) = e else {
+            panic!("not api")
+        };
+        assert_eq!(m, "ok1\nok2");
+    }
+
+    #[test]
     fn local_input_has_no_cookies() {
         let a = s(&ffmpeg_args("/tmp/in.wav", &session(), Path::new("/o/a.wav")).unwrap());
         assert!(!a.contains(&"-cookies".to_string()));
@@ -269,17 +308,18 @@ mod tests {
 
     #[test]
     fn forbidden_stderr_maps_to_not_authorized() {
-        let e = classify_ffmpeg_failure("Server returned 403 Forbidden (access denied)");
+        let e =
+            classify_ffmpeg_failure("Server returned 403 Forbidden (access denied)", &session());
         assert!(matches!(e, PanoptoError::NotAuthorized));
-        let e = classify_ffmpeg_failure("HTTP error 401 Unauthorized");
+        let e = classify_ffmpeg_failure("HTTP error 401 Unauthorized", &session());
         assert!(matches!(e, PanoptoError::NotAuthorized));
-        let e = classify_ffmpeg_failure("size=401kB time=00:00:01\nConversion failed!");
+        let e = classify_ffmpeg_failure("size=401kB time=00:00:01\nConversion failed!", &session());
         assert!(matches!(e, PanoptoError::Api(_)));
     }
 
     #[test]
     fn other_failure_is_api_tail_without_cookies() {
-        let e = classify_ffmpeg_failure("l1\nCookie: SECRET\nl3\nl4\nl5\nl6\nl7");
+        let e = classify_ffmpeg_failure("l1\nCookie: SECRET\nl3\nl4\nl5\nl6\nl7", &session());
         let PanoptoError::Api(m) = e else {
             panic!("not api")
         };
