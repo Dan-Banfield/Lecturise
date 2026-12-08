@@ -17,6 +17,8 @@ pub enum TranscribeError {
     Io(#[from] std::io::Error),
     #[error("download failed: {0}")]
     Http(#[from] reqwest::Error),
+    #[error("model download stalled (no data received) — check your connection and try again")]
+    DownloadTimeout,
     #[error("model hash mismatch: expected {expected}, got {actual}")]
     HashMismatch { expected: String, actual: String },
     #[error("unsupported audio: {0}")]

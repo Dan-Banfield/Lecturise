@@ -1,6 +1,7 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
@@ -57,6 +58,19 @@ pub async fn ensure_model(
     dir: &Path,
     on_progress: impl Fn(f32) + Send,
 ) -> Result<PathBuf, TranscribeError> {
+    ensure_model_with(spec, dir, on_progress, CONNECT_TIMEOUT, READ_TIMEOUT).await
+}
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
+
+async fn ensure_model_with(
+    spec: &ModelSpec,
+    dir: &Path,
+    on_progress: impl Fn(f32) + Send,
+    connect_timeout: Duration,
+    read_timeout: Duration,
+) -> Result<PathBuf, TranscribeError> {
     fs::create_dir_all(dir)?;
     let path = dir.join(spec.file);
     let marker = dir.join(format!("{}.verified", spec.file));
@@ -76,10 +90,13 @@ pub async fn ensure_model(
     }
 
     let part = dir.join(format!("{}.part", spec.file));
-    let result = download(spec, &part, &on_progress).await;
-    if result.is_err() {
+    let result = download(spec, &part, &on_progress, connect_timeout, read_timeout).await;
+    if let Err(e) = result {
         let _ = fs::remove_file(&part);
-        return result.map(|()| path);
+        return Err(match e {
+            TranscribeError::Http(e) if e.is_timeout() => TranscribeError::DownloadTimeout,
+            e => e,
+        });
     }
     fs::rename(&part, &path)?;
     fs::write(&marker, b"")?;
@@ -90,8 +107,14 @@ async fn download(
     spec: &ModelSpec,
     part: &Path,
     on_progress: &(impl Fn(f32) + Send),
+    connect_timeout: Duration,
+    read_timeout: Duration,
 ) -> Result<(), TranscribeError> {
-    let mut resp = reqwest::get(spec.url).await?.error_for_status()?;
+    let client = reqwest::Client::builder()
+        .connect_timeout(connect_timeout)
+        .read_timeout(read_timeout)
+        .build()?;
+    let mut resp = client.get(spec.url).send().await?.error_for_status()?;
     let total = resp.content_length().filter(|&n| n > 0);
     let mut file = File::create(part)?;
     let mut hasher = Sha256::new();
@@ -151,5 +174,45 @@ mod tests {
         assert!(matches!(err, TranscribeError::HashMismatch { .. }), "{err}");
         assert!(!dir.path().join("m.bin.part").exists());
         assert!(!dir.path().join("m.bin").exists());
+    }
+
+    #[tokio::test]
+    async fn stalled_download_times_out_and_removes_part() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut buf = [0u8; 2048];
+                let _ = s.read(&mut buf);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\nabc"
+                );
+                let _ = s.flush();
+                std::thread::sleep(Duration::from_secs(5));
+            }
+        });
+        let url: &'static str = Box::leak(format!("http://{addr}/m.bin").into_boxed_str());
+        let spec = ModelSpec {
+            name: "stall",
+            file: "m.bin",
+            url,
+            sha256: TINY.sha256,
+            size_bytes: 1000,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let t = std::time::Instant::now();
+        let err = ensure_model_with(
+            &spec,
+            dir.path(),
+            |_| {},
+            Duration::from_millis(300),
+            Duration::from_millis(300),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, TranscribeError::DownloadTimeout), "{err}");
+        assert!(t.elapsed() < Duration::from_secs(4));
+        assert!(!dir.path().join("m.bin.part").exists());
     }
 }
