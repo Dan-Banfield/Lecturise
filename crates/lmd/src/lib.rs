@@ -7,6 +7,6 @@ mod widgets;
 pub use frontmatter::{FrontMatter, LmdError};
 pub use parse::{Block, Document, Issue, parse, validate};
 pub use widgets::{
-    Callout, CalloutStyle, Card, Diagram, FadedStep, Flashcards, Mcq, PlotSpec, Sandbox, Slider,
-    SliderVar, Widget, widget_kinds,
+    Callout, CalloutStyle, Card, Diagram, Explain, FadedStep, Flashcards, Mcq, PlotSpec, Primer,
+    Questions, Sandbox, Slider, SliderVar, Widget, Worked, widget_kinds,
 };
