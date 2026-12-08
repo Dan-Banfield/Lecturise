@@ -12,7 +12,7 @@ use tokio::sync::mpsc::unbounded_channel;
 use tokio_util::sync::CancellationToken;
 
 use super::deps::RealDeps;
-use super::job::{reset_from, run_job};
+use super::job::{reset_failed, reset_from, run_job};
 use super::{JobEvent, SIGN_IN_MESSAGE, push_event};
 use crate::settings::Settings;
 use crate::state::{SESSION, SETTINGS, SETTINGS_ERROR};
@@ -211,6 +211,45 @@ pub fn resume_job(id: &str) {
         if let Some((_, dir)) = find_existing(settings.library_root.clone(), id.clone()).await {
             launch(id, dir, settings, session);
         }
+    });
+}
+
+/// Continues after a failure: the failed step goes back to `Pending` with all finished work
+/// and caches kept. True when a job was launched.
+pub async fn resume_failed(id: &str) -> bool {
+    if is_live(id) {
+        return false;
+    }
+    let settings = SETTINGS.peek().clone();
+    let session = SESSION.peek().clone();
+    let Some((_, dir)) = find_existing(settings.library_root.clone(), id.to_string()).await else {
+        return false;
+    };
+    if is_live(id) {
+        return false;
+    }
+    let reset_dir = dir.clone();
+    match tokio::task::spawn_blocking(move || reset_failed(&reset_dir)).await {
+        Ok(Ok(())) => {
+            launch(id.to_string(), dir, settings, session);
+            true
+        }
+        Ok(Err(e)) => {
+            eprintln!("could not reset the lecture: {e}");
+            false
+        }
+        Err(e) => {
+            eprintln!("could not reset the lecture: {e}");
+            false
+        }
+    }
+}
+
+/// Fire-and-forget [`resume_failed`].
+pub fn try_again(id: &str) {
+    let id = id.to_string();
+    dioxus::core::spawn_forever(async move {
+        resume_failed(&id).await;
     });
 }
 

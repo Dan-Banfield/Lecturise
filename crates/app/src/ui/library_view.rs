@@ -42,7 +42,10 @@ fn badge(status: LectureStatus, live: bool) -> (&'static str, String) {
     match status {
         LectureStatus::Ready => ("ready", "Ready".to_string()),
         LectureStatus::Failed(s) => ("failed", format!("Failed ({})", step_label(s))),
-        LectureStatus::InProgress(s) => ("progress", format!("In progress ({})", step_label(s))),
+        LectureStatus::InProgress(s) if live => {
+            ("progress", format!("In progress ({})", step_label(s)))
+        }
+        LectureStatus::InProgress(s) => ("interrupted", format!("Paused ({})", step_label(s))),
         LectureStatus::Interrupted(s) if live => {
             ("progress", format!("In progress ({})", step_label(s)))
         }
@@ -52,14 +55,17 @@ fn badge(status: LectureStatus, live: bool) -> (&'static str, String) {
 
 #[component]
 pub fn LibraryView() -> Element {
-    let entries = use_resource(|| {
-        let root = SETTINGS().library_root;
-        // Rescan when a job changes a step's outcome, not on every progress tick.
-        let _revision: usize = JOBS
-            .read()
+    // Rescan when a job changes a step's outcome; the memo only changes then, so progress
+    // ticks never reach the resource.
+    let revision = use_memo(|| -> usize {
+        JOBS.read()
             .values()
             .map(|h| h.events.read().iter().filter(|e| changes_status(e)).count())
-            .sum();
+            .sum()
+    });
+    let entries = use_resource(move || {
+        let root = SETTINGS().library_root;
+        let _revision = revision();
         async move {
             tokio::task::spawn_blocking(move || library::list(&root))
                 .await
@@ -132,7 +138,9 @@ fn LectureCard(entry: LectureEntry) -> Element {
     let live = pipeline::is_live(&id);
     let status = meta.status();
     let (class, text) = badge(status, live);
-    let ready = status == LectureStatus::Ready;
+    // A finished document stays openable even if a later regenerate failed or paused.
+    let ready = status == LectureStatus::Ready || entry.dir.join(library::HTML).exists();
+    let failed = matches!(status, LectureStatus::Failed(_));
     let can_resume = !live && meta.next_step().is_some();
     let duration = format_duration(meta.duration_secs);
     let date = meta.date.format("%-d %b %Y").to_string();
@@ -162,10 +170,14 @@ fn LectureCard(entry: LectureEntry) -> Element {
                     class: "secondary lecture-resume",
                     r#type: "button",
                     onclick: move |_| {
-                        pipeline::resume_job(&resume_id);
+                        if failed {
+                            pipeline::try_again(&resume_id);
+                        } else {
+                            pipeline::resume_job(&resume_id);
+                        }
                         *ROUTE.write() = Route::Job(resume_id.clone());
                     },
-                    "Resume"
+                    if failed { "Try again" } else { "Resume" }
                 }
             }
         }
@@ -175,7 +187,7 @@ fn LectureCard(entry: LectureEntry) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use library::Meta;
+    use library::{Meta, Step};
 
     fn entry(course: &str, title: &str) -> LectureEntry {
         LectureEntry {
@@ -215,5 +227,12 @@ mod tests {
         assert_eq!(titles("DATABASES"), ["Joins", "Algorithmic joins"]);
         assert_eq!(titles("algorithm"), ["Sorting", "Algorithmic joins"]);
         assert!(titles("zzz").is_empty());
+    }
+
+    #[test]
+    fn paused_lecture_without_a_live_job_says_paused() {
+        let s = LectureStatus::InProgress(Step::Sections);
+        assert!(badge(s, false).1.starts_with("Paused"));
+        assert!(badge(s, true).1.starts_with("In progress"));
     }
 }

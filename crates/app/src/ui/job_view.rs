@@ -188,6 +188,7 @@ pub fn JobView(id: String) -> Element {
     let cancel_id = id.clone();
     let resume_id = id.clone();
     let retry_id = id.clone();
+    let redo_id = id.clone();
 
     rsx! {
         section { class: "screen",
@@ -238,8 +239,14 @@ pub fn JobView(id: String) -> Element {
                     button {
                         class: "primary",
                         r#type: "button",
-                        onclick: move |_| pipeline::retry_from(&retry_id, step),
-                        "Retry from here"
+                        onclick: move |_| pipeline::try_again(&retry_id),
+                        "Try again"
+                    }
+                    button {
+                        class: "secondary",
+                        r#type: "button",
+                        onclick: move |_| pipeline::retry_from(&redo_id, step),
+                        "Redo this step"
                     }
                 }
             }
