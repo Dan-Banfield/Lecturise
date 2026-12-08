@@ -23,3 +23,5 @@ pub static SETTINGS_ERROR: GlobalSignal<Option<String>> = Signal::global(|| None
 pub static ROUTE: GlobalSignal<Route> = Signal::global(|| Route::Library);
 /// The captured Recap (Panopto) session; `None` when signed out.
 pub static SESSION: GlobalSignal<Option<panopto::Session>> = Signal::global(|| None);
+/// True while a Recap sign-in window is open; shared so every sign-in button reflects it.
+pub static SIGNIN_BUSY: GlobalSignal<bool> = Signal::global(|| false);

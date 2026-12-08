@@ -3,14 +3,19 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use dioxus::desktop::wry::WebView;
 use dioxus::desktop::{Config, PendingDesktopContext, WindowBuilder, window};
 use dioxus::prelude::*;
-use panopto::{Client, Session, StoredCookie};
+use panopto::{AUTH_COOKIE, Client, Session, StoredCookie};
 
-use crate::state::SESSION;
+use crate::state::{SESSION, SIGNIN_BUSY};
+
+/// Bumped by every sign-in success and sign-out, so a slow startup check can tell its
+/// result is stale.
+static AUTH_GEN: AtomicU64 = AtomicU64::new(0);
 
 const POLL_EVERY: Duration = Duration::from_secs(1);
 const SIGNIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -79,18 +84,30 @@ fn SigninWindow() -> Element {
 /// Open the SSO window and watch it for the Panopto auth cookie. Must be called from a
 /// Dioxus event handler or task. `on_done` runs once, whatever the outcome.
 pub fn open_signin_window(host: String, on_done: impl FnOnce(SignInOutcome) + 'static) {
+    if *SIGNIN_BUSY.peek() {
+        return;
+    }
+    *SIGNIN_BUSY.write() = true;
+    let host = host.trim_end_matches('/').to_string();
     let cfg = Config::new()
         .with_menu(None)
         .with_window(WindowBuilder::new().with_title("Sign in to Recap"));
     let pending = window().new_window(VirtualDom::new(SigninWindow), cfg);
     // Not tied to the calling component: it may unmount (e.g. navigating away) mid sign-in.
-    dioxus::core::spawn_forever(async move { on_done(watch_signin(host, pending).await) });
+    dioxus::core::spawn_forever(async move {
+        let outcome = watch_signin(host, pending).await;
+        on_done(outcome);
+        *SIGNIN_BUSY.write() = false;
+    });
 }
 
 async fn watch_signin(host: String, pending: PendingDesktopContext) -> SignInOutcome {
     let Ok(ctx) = pending.try_resolve().await else {
         return SignInOutcome::Failed("could not open the sign-in window".into());
     };
+    // A dead `.ASPXAUTH` may still sit in the jar: remember it and clear the host's cookies so
+    // only a freshly issued one counts as signing in.
+    let before = clear_host_cookies(&ctx.webview, &host);
     let login = format!("{host}/Panopto/Pages/Auth/Login.aspx");
     if let Err(e) = ctx.webview.load_url(&login) {
         ctx.close();
@@ -109,28 +126,57 @@ async fn watch_signin(host: String, pending: PendingDesktopContext) -> SignInOut
             ctx.close();
             return SignInOutcome::Failed("sign-in timed out after 10 minutes".into());
         }
-        if let Some(session) = capture_session(&ctx.webview, &host) {
+        if let Some(session) = capture_session(&ctx.webview, &host, before.as_deref()) {
             ctx.close();
             return match save_session(&session) {
-                Ok(()) => SignInOutcome::Done(session),
+                Ok(()) => {
+                    AUTH_GEN.fetch_add(1, Ordering::SeqCst);
+                    SignInOutcome::Done(session)
+                }
                 Err(e) => SignInOutcome::Failed(format!("could not save the session: {e}")),
             };
         }
     }
 }
 
-/// The session once `.ASPXAUTH` is visible. `cookies_for_url` is tried first; some platforms
-/// hide HttpOnly cookies there, so fall back to the full cookie list filtered by domain.
-fn capture_session(webview: &WebView, host: &str) -> Option<Session> {
-    let first = webview
-        .cookies_for_url(host)
-        .map(|c| cookies_to_session(host, c))
-        .ok()
-        .filter(Session::has_auth_cookie);
-    first.or_else(|| {
-        let all = webview.cookies().ok()?;
-        Some(cookies_to_session(host, all)).filter(Session::has_auth_cookie)
-    })
+/// True when the cookies hold an `.ASPXAUTH` whose value differs from `before`.
+fn is_new_auth(before: Option<&str>, cookies: &[StoredCookie]) -> bool {
+    cookies
+        .iter()
+        .any(|c| c.name == AUTH_COOKIE && Some(c.value.as_str()) != before)
+}
+
+/// The host's cookies in the webview jar. `cookies_for_url` is tried first; some platforms
+/// hide HttpOnly cookies there, so the full list filtered by domain is added as a fallback.
+fn host_cookies(webview: &WebView, host: &str) -> Vec<cookie::Cookie<'static>> {
+    let mut found = webview.cookies_for_url(host).unwrap_or_default();
+    if !found.iter().any(|c| c.name() == AUTH_COOKIE) {
+        found.extend(webview.cookies().unwrap_or_default());
+    }
+    found
+}
+
+/// Returns the existing `.ASPXAUTH` value for the host, then best-effort deletes the host's cookies.
+fn clear_host_cookies(webview: &WebView, host: &str) -> Option<String> {
+    let session = cookies_to_session(host, host_cookies(webview, host));
+    let before = session
+        .cookies
+        .iter()
+        .find(|c| c.name == AUTH_COOKIE)
+        .map(|c| c.value.clone());
+    let name = host_name(host);
+    for c in webview.cookies().unwrap_or_default() {
+        if domain_matches(name, c.domain().unwrap_or(name)) {
+            let _ = webview.delete_cookie(&c);
+        }
+    }
+    before
+}
+
+/// The session once a new `.ASPXAUTH` (different from `before`) is visible.
+fn capture_session(webview: &WebView, host: &str, before: Option<&str>) -> Option<Session> {
+    let session = cookies_to_session(host, host_cookies(webview, host));
+    is_new_auth(before, &session.cookies).then_some(session)
 }
 
 fn save_session(session: &Session) -> Result<(), String> {
@@ -147,10 +193,18 @@ pub async fn restore_session() {
     let Ok(Some(session)) = Session::load(&session_path()) else {
         return;
     };
+    let generation = AUTH_GEN.load(Ordering::SeqCst);
     *SESSION.write() = Some(session.clone());
-    if let Ok(false) = Client::new(session).check_session().await {
+    if let Ok(false) = Client::new(session).check_session().await
+        && generation_unchanged(generation, AUTH_GEN.load(Ordering::SeqCst))
+    {
         *SESSION.write() = None;
     }
+}
+
+/// A check result may clear the session only if no sign-in or sign-out happened meanwhile.
+fn generation_unchanged(before: u64, now: u64) -> bool {
+    before == now
 }
 
 /// Delete the session file, clear the signal and best-effort clear webview cookies.
@@ -160,6 +214,7 @@ pub fn sign_out() {
     {
         eprintln!("could not delete the session file: {e}");
     }
+    AUTH_GEN.fetch_add(1, Ordering::SeqCst);
     *SESSION.write() = None;
     // The webview's cookie jar is shared by the app's windows; clearing it also drops the SSO
     // provider's login so the next sign-in asks for credentials again.
@@ -174,7 +229,6 @@ pub fn sign_out() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use panopto::AUTH_COOKIE;
 
     fn cookie(name: &str, domain: &str) -> cookie::Cookie<'static> {
         cookie::Cookie::build((name.to_string(), "v".to_string()))
@@ -214,6 +268,33 @@ mod tests {
         // The auth cookie on a foreign domain must not count.
         let foreign = cookies_to_session(host, vec![cookie(AUTH_COOKIE, "evil.example.com")]);
         assert!(!foreign.has_auth_cookie());
+    }
+
+    fn stored(name: &str, value: &str) -> StoredCookie {
+        StoredCookie {
+            name: name.into(),
+            value: value.into(),
+            domain: "h".into(),
+            path: "/".into(),
+            secure: true,
+            expires: None,
+        }
+    }
+
+    #[test]
+    fn is_new_auth_cases() {
+        let auth = |v| vec![stored(AUTH_COOKIE, v)];
+        assert!(is_new_auth(None, &auth("a")));
+        assert!(!is_new_auth(Some("a"), &auth("a")));
+        assert!(is_new_auth(Some("a"), &auth("b")));
+        assert!(!is_new_auth(None, &[stored("other", "a")]));
+        assert!(!is_new_auth(Some("a"), &[]));
+    }
+
+    #[test]
+    fn stale_check_result_is_ignored() {
+        assert!(generation_unchanged(3, 3));
+        assert!(!generation_unchanged(3, 4));
     }
 
     #[test]

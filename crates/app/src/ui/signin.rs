@@ -1,30 +1,23 @@
 use dioxus::prelude::*;
 
 use crate::auth::{self, SignInOutcome};
-use crate::state::{SESSION, SETTINGS};
+use crate::state::{SESSION, SETTINGS, SIGNIN_BUSY};
 
 /// Shows the Recap sign-in state with a sign in / sign out action.
 #[component]
 pub fn SignInButton() -> Element {
-    let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let signed_in = SESSION.read().is_some();
 
     let sign_in = move |_| {
-        busy.set(true);
         error.set(None);
         // The window can outlive this component, so writes must tolerate a dropped signal.
-        auth::open_signin_window(SETTINGS.peek().host.clone(), move |outcome| {
-            if let Ok(mut b) = busy.try_write() {
-                *b = false;
-            }
-            match outcome {
-                SignInOutcome::Done(session) => *SESSION.write() = Some(session),
-                SignInOutcome::Closed => {}
-                SignInOutcome::Failed(msg) => {
-                    if let Ok(mut e) = error.try_write() {
-                        *e = Some(msg);
-                    }
+        auth::open_signin_window(SETTINGS.peek().host.clone(), move |outcome| match outcome {
+            SignInOutcome::Done(session) => *SESSION.write() = Some(session),
+            SignInOutcome::Closed => {}
+            SignInOutcome::Failed(msg) => {
+                if let Ok(mut e) = error.try_write() {
+                    *e = Some(msg);
                 }
             }
         });
@@ -39,9 +32,9 @@ pub fn SignInButton() -> Element {
                 button {
                     class: "primary",
                     r#type: "button",
-                    disabled: busy(),
+                    disabled: SIGNIN_BUSY(),
                     onclick: sign_in,
-                    if busy() { "Waiting for sign-in..." } else { "Sign in to Recap" }
+                    if SIGNIN_BUSY() { "Waiting for sign-in..." } else { "Sign in to Recap" }
                 }
             }
             if let Some(msg) = error() {
