@@ -68,6 +68,7 @@
     cos: [1, Math.cos],
     tan: [1, Math.tan],
     log: [1, Math.log10],
+    log2: [1, Math.log2],
     ln: [1, Math.log],
     sqrt: [1, Math.sqrt],
     abs: [1, Math.abs],

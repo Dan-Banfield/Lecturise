@@ -108,7 +108,7 @@ A collapsible prerequisite block, labelled as extra content by the app. `title` 
 
 ## slider
 
-An explorable formula. `vars` lists variables with `name`, `min`, `max`, `step` and `value` (`min` less than `max`, `value` between them). `expr` is a formula over those names using `+ - * / ^`, parentheses, the functions `sin cos tan log ln sqrt abs exp min max` (`log` is base 10, `ln` natural), and the constants `pi` and `e`. `label` is the Markdown name of the result. The optional `plot` draws the expression as a curve against a variable `x` from `from` to `to`; `x` may be one of the variables or a separate name used in `expr`.
+An explorable formula. `vars` lists variables with `name`, `min`, `max`, `step` and `value` (`min` less than `max`, `value` between them). `expr` is a formula over those names using `+ - * / ^`, parentheses, the functions `sin cos tan log log2 ln sqrt abs exp min max` (`log` is base 10, `ln` natural; use `log2(x)` for binary logarithms, never `log(x)`), and the constants `pi` and `e`. `label` is the Markdown name of the result. The optional `plot` draws the expression as a curve against a variable `x` from `from` to `to`; `x` may be one of the variables or a separate name used in `expr`.
 
 ```widget:slider
 {"vars": [{"name": "n", "min": 1, "max": 100, "step": 1, "value": 10}], "expr": "n * ln(n)", "label": "$n \\ln n$", "plot": {"x": "n", "from": 1, "to": 100}}
