@@ -1,0 +1,22 @@
+[package]
+name = "transcribe"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+integration = []
+
+[dependencies]
+library = { path = "../library" }
+serde_json.workspace = true
+thiserror.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+hound.workspace = true
+sha2 = "0.10"
+whisper-rs = "0.16"
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
