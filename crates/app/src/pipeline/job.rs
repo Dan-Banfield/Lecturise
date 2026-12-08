@@ -490,6 +490,19 @@ pub async fn run_job<D: Deps>(
     }
 }
 
+/// Puts every `Failed` step back to `Pending` and keeps all files, so resuming continues
+/// from the failed step with finished work (transcript, generated sections) intact.
+/// Blocking: call from `spawn_blocking`.
+pub fn reset_failed(dir: &Path) -> Result<(), LibraryError> {
+    let mut meta = Meta::load(dir)?;
+    for s in Step::ALL {
+        if matches!(meta.steps.get(&s), Some(StepState::Failed { .. })) {
+            meta.steps.insert(s, StepState::Pending);
+        }
+    }
+    meta.save(dir)
+}
+
 /// Resets `step` and every later step to `Pending` and drops the files they own.
 /// Blocking: call from `spawn_blocking`.
 pub fn reset_from(dir: &Path, step: Step) -> Result<(), LibraryError> {
@@ -503,6 +516,10 @@ pub fn reset_from(dir: &Path, step: Step) -> Result<(), LibraryError> {
     };
     let gen_dir = dir.join(GEN_DIR);
     let remove = |name: &str| remove_in(&gen_dir, name);
+    if step <= Step::Sections {
+        // Saved answers belong to the old widgets, which are about to be replaced.
+        remove_in(dir, library::PROGRESS)?;
+    }
     if step <= Step::Transcribe {
         // Otherwise the stale transcript would be taken as finished work.
         remove_in(dir, TRANSCRIPT_JSON)?;
@@ -879,6 +896,11 @@ mod tests {
         }
 
         write_transcript(d.path());
+        std::fs::write(d.path().join(library::PROGRESS), "{}").unwrap();
+        reset_from(d.path(), Step::Coverage).unwrap();
+        assert!(d.path().join(library::PROGRESS).exists());
+        reset_from(d.path(), Step::Sections).unwrap();
+        assert!(!d.path().join(library::PROGRESS).exists());
         reset_from(d.path(), Step::Outline).unwrap();
         assert!(!gen_dir.exists());
         assert!(
@@ -1083,5 +1105,26 @@ mod tests {
         assert_eq!(format_duration(59.6), "1:00");
         assert_eq!(format_duration(3725.0), "1:02:05");
         assert_eq!(format_duration(754.0), "12:34");
+    }
+
+    #[test]
+    fn reset_failed_only_flips_the_failed_step() {
+        let mut m = meta();
+        for st in [Step::Download, Step::Transcribe, Step::Outline, Step::Sections] {
+            m.steps.insert(st, StepState::Done);
+        }
+        m.steps.insert(Step::Coverage, StepState::Failed { message: "x".into() });
+        let d = dir_with(&m);
+        let gen_dir = d.path().join(GEN_DIR);
+        std::fs::create_dir_all(&gen_dir).unwrap();
+        std::fs::write(gen_dir.join("section-00.lmd"), "x").unwrap();
+        write_transcript(d.path());
+        reset_failed(d.path()).unwrap();
+        let m = Meta::load(d.path()).unwrap();
+        assert_eq!(m.steps[&Step::Coverage], StepState::Pending);
+        assert_eq!(m.steps[&Step::Sections], StepState::Done);
+        assert_eq!(m.next_step(), Some(Step::Coverage));
+        assert!(gen_dir.join("section-00.lmd").exists());
+        assert!(d.path().join(TRANSCRIPT_JSON).exists());
     }
 }
