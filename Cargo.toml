@@ -19,3 +19,4 @@ tokio-util = "0.7"
 hound = "3"
 dioxus = { version = "0.7.10", features = ["desktop"] }
 dirs = "6"
+anyhow = "1"

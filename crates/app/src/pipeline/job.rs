@@ -1,274 +1,30 @@
-//! Lecture processing: resumable jobs wiring download, transcription, generation and rendering.
+//! The job state machine: runs the remaining steps of one lecture and keeps `meta.json` current.
 //!
-//! `run_job` is generic over [`Deps`] so the step logic is testable without network, models or
-//! the `claude` CLI; [`RealDeps`] wires the library crates.
+//! All file IO runs through `spawn_blocking` so it never stalls the UI thread.
 
-use std::collections::{BTreeMap, HashMap};
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
 
-use dioxus::prelude::*;
 use library::{
     AUDIO, GEN_DIR, HTML, LMD, LibraryError, Meta, Segment, Step, StepState, TRANSCRIPT_JSON,
-    TRANSCRIPT_TXT, lecture_dir, write_atomic,
+    TRANSCRIPT_TXT, write_atomic,
 };
-use panopto::{Client, PanoptoError, Session, parse_lecture_url};
-use summarise::{CliRunner, GenContext, GenEvent, GenStore, SummariseError};
+use panopto::Session;
+use summarise::{GenContext, GenEvent};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
-use transcribe::{
-    LARGE_V3_TURBO_Q5, TINY, TranscribeError, TranscribeOptions, ensure_model, load_wav_16k_mono,
-};
 
-use crate::settings::{MODEL_TINY, Settings};
-use crate::state::{SESSION, SETTINGS, SETTINGS_ERROR};
+use super::deps::{Deps, StepError, TranscribeProgress};
+use super::{JobEvent, MODEL_DOWNLOAD_DETAIL, SIGN_IN_MESSAGE};
+use crate::settings::Settings;
 
-pub const MODEL_DOWNLOAD_DETAIL: &str = "Downloading speech model (one-time, 574 MB)";
-const SIGN_IN_MESSAGE: &str = "Signed out of Recap — sign in again";
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum JobEvent {
-    StepStarted(Step),
-    Progress(Step, f32),
-    Detail(Step, String),
-    StepDone(Step),
-    Failed(Step, String),
-    /// The user cancelled; the running step is back to `Pending`.
-    Cancelled,
-    Finished,
-}
-
-impl JobEvent {
-    /// No further events follow from the job that sent this.
-    pub fn is_terminal(&self) -> bool {
-        matches!(self, Self::Failed(..) | Self::Cancelled | Self::Finished)
-    }
-}
-
-/// Appends `event`, replacing a directly preceding `Progress`/`Detail` of the same step so a
-/// long download does not grow the list without bound.
-fn push_event(events: &mut Vec<JobEvent>, event: JobEvent) {
-    let replaces = match (events.last(), &event) {
-        (Some(JobEvent::Progress(a, _)), JobEvent::Progress(b, _)) => a == b,
-        (Some(JobEvent::Detail(a, _)), JobEvent::Detail(b, _)) => a == b,
-        _ => false,
-    };
-    if replaces {
-        events.pop();
-    }
-    events.push(event);
-}
-
-/// Why a step stopped early.
-#[derive(Debug, Clone, PartialEq)]
-pub enum StepError {
-    Cancelled,
-    Failed(String),
-}
-
-impl StepError {
-    fn failed(e: impl Display) -> Self {
-        Self::Failed(e.to_string())
-    }
-}
-
-impl From<PanoptoError> for StepError {
-    fn from(e: PanoptoError) -> Self {
-        match e {
-            PanoptoError::Cancelled => Self::Cancelled,
-            other => Self::failed(other),
-        }
-    }
-}
-
-impl From<TranscribeError> for StepError {
-    fn from(e: TranscribeError) -> Self {
-        match e {
-            TranscribeError::Cancelled => Self::Cancelled,
-            other => Self::failed(other),
-        }
-    }
-}
-
-impl From<SummariseError> for StepError {
-    fn from(e: SummariseError) -> Self {
-        match e {
-            SummariseError::Cancelled => Self::Cancelled,
-            other => Self::failed(other),
-        }
-    }
-}
-
-/// Progress of the transcribe step, which first may have to download the speech model.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum TranscribeProgress {
-    ModelDownload(f32),
-    Transcribing(f32),
-}
-
-pub struct Transcript {
-    pub segments: Vec<Segment>,
-    pub language: String,
-    pub model: String,
-}
-
-/// The three heavy operations of a job.
-pub trait Deps {
-    /// Fetch fresh delivery info for `meta` and download its audio to `out`.
-    async fn download(
-        &self,
-        meta: &Meta,
-        session: &Session,
-        out: &Path,
-        on_progress: &(dyn Fn(f32) + Send + Sync),
-        cancel: &CancellationToken,
-    ) -> Result<(), StepError>;
-
-    /// Ensure the speech model, then transcribe `audio`.
-    async fn transcribe(
-        &self,
-        audio: &Path,
-        settings: &Settings,
-        meta: &Meta,
-        on_progress: Arc<dyn Fn(TranscribeProgress) + Send + Sync>,
-        cancel: &CancellationToken,
-    ) -> Result<Transcript, StepError>;
-
-    /// Produce the full lecture markdown, reporting progress through `on_event`.
-    async fn generate(
-        &self,
-        ctx: &GenContext,
-        dir: &Path,
-        settings: &Settings,
-        on_event: &(dyn Fn(GenEvent) + Send + Sync),
-        cancel: &CancellationToken,
-    ) -> Result<String, StepError>;
-}
-
-pub struct RealDeps;
-
-fn models_dir() -> PathBuf {
-    dirs::data_dir()
-        .unwrap_or_default()
-        .join("lecturise")
-        .join("models")
-}
-
-fn thread_count() -> i32 {
-    let n = std::thread::available_parallelism().map_or(8, std::num::NonZero::get);
-    i32::try_from(n.min(8)).unwrap_or(8)
-}
-
-impl Deps for RealDeps {
-    async fn download(
-        &self,
-        meta: &Meta,
-        session: &Session,
-        out: &Path,
-        on_progress: &(dyn Fn(f32) + Send + Sync),
-        cancel: &CancellationToken,
-    ) -> Result<(), StepError> {
-        let result = async {
-            let lecture = parse_lecture_url(&meta.source_url)?;
-            let info = Client::new(session.clone()).delivery_info(&lecture).await?;
-            panopto::download_audio(
-                &info.audio_url,
-                session,
-                out,
-                info.duration_secs,
-                on_progress,
-                cancel.clone(),
-            )
-            .await
-        }
-        .await;
-        result.map_err(|e| {
-            if matches!(e, PanoptoError::NotAuthorized) {
-                // So the UI shows the sign-in button again.
-                *SESSION.write() = None;
-            }
-            e.into()
-        })
-    }
-
-    async fn transcribe(
-        &self,
-        audio: &Path,
-        settings: &Settings,
-        meta: &Meta,
-        on_progress: Arc<dyn Fn(TranscribeProgress) + Send + Sync>,
-        cancel: &CancellationToken,
-    ) -> Result<Transcript, StepError> {
-        let spec = if settings.whisper_model == MODEL_TINY {
-            &TINY
-        } else {
-            &LARGE_V3_TURBO_Q5
-        };
-        let sink = Arc::clone(&on_progress);
-        let models = models_dir();
-        let model = tokio::select! {
-            r = ensure_model(spec, &models, move |f| sink(TranscribeProgress::ModelDownload(f))) => r?,
-            () = cancel.cancelled() => return Err(StepError::Cancelled),
-        };
-
-        let wav = audio.to_owned();
-        let samples = tokio::task::spawn_blocking(move || load_wav_16k_mono(&wav))
-            .await
-            .map_err(StepError::failed)??;
-
-        let opts = TranscribeOptions {
-            threads: thread_count(),
-            language: settings.language.clone(),
-            initial_prompt: format!("{} — {}", meta.title, meta.course),
-        };
-        let abort = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&abort);
-        let token = cancel.clone();
-        let watcher = tokio::spawn(async move {
-            token.cancelled().await;
-            flag.store(true, Ordering::Relaxed);
-        });
-        let sink = Arc::clone(&on_progress);
-        let run = tokio::task::spawn_blocking(move || {
-            transcribe::transcribe(
-                &model,
-                &samples,
-                &opts,
-                move |pct| sink(TranscribeProgress::Transcribing(pct as f32 / 100.0)),
-                abort,
-            )
-        })
-        .await;
-        watcher.abort();
-        let (segments, language) = run.map_err(StepError::failed)??;
-        Ok(Transcript {
-            segments,
-            language,
-            model: spec.name.to_string(),
-        })
-    }
-
-    async fn generate(
-        &self,
-        ctx: &GenContext,
-        dir: &Path,
-        settings: &Settings,
-        on_event: &(dyn Fn(GenEvent) + Send + Sync),
-        cancel: &CancellationToken,
-    ) -> Result<String, StepError> {
-        let runner = CliRunner::new(&settings.claude_bin, settings.claude_model.clone());
-        Ok(
-            summarise::generate(&runner, ctx, &GenStore::new(dir), on_event, cancel.clone())
-                .await?,
-        )
-    }
-}
+const INVALID_DOCUMENT: &str = "Generated document is invalid — regenerating will fix it";
+const AUDIO_MISSING: &str = "The audio file is missing — download it again";
 
 /// English name for a Whisper language code; unknown codes are returned as they are.
-pub fn language_name(code: &str) -> String {
+fn language_name(code: &str) -> String {
     match code {
         "en" => "English",
         "fr" => "French",
@@ -325,6 +81,13 @@ fn build_context(dir: &Path, meta: &Meta, settings: &Settings) -> Result<GenCont
     })
 }
 
+/// Both transcript files exist and parse: transcription already finished.
+fn transcript_usable(dir: &Path) -> bool {
+    let json = std::fs::read(dir.join(TRANSCRIPT_JSON))
+        .is_ok_and(|b| serde_json::from_slice::<Vec<Segment>>(&b).is_ok());
+    json && std::fs::read_to_string(dir.join(TRANSCRIPT_TXT)).is_ok()
+}
+
 /// Why `run_all` stopped.
 enum Halt {
     Cancelled,
@@ -334,14 +97,32 @@ enum Halt {
 fn halt(step: Step, e: StepError) -> Halt {
     match e {
         StepError::Cancelled => Halt::Cancelled,
+        StepError::NotAuthorized => Halt::Failed(step, SIGN_IN_MESSAGE.to_string()),
         StepError::Failed(m) => Halt::Failed(step, m),
+    }
+}
+
+/// Runs blocking `f` off the async threads; failures are attributed to `step`.
+async fn io<T, E>(
+    step: Step,
+    what: &str,
+    f: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, Halt>
+where
+    T: Send + 'static,
+    E: Display + Send + 'static,
+{
+    match tokio::task::spawn_blocking(f).await {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(Halt::Failed(step, format!("{what}: {e}"))),
+        Err(e) => Err(Halt::Failed(step, format!("background task failed: {e}"))),
     }
 }
 
 const GEN_STEPS: [Step; 3] = [Step::Outline, Step::Sections, Step::Coverage];
 
 struct Job<'a> {
-    dir: &'a Path,
+    dir: PathBuf,
     meta: Meta,
     tx: &'a UnboundedSender<JobEvent>,
 }
@@ -356,41 +137,44 @@ impl Job<'_> {
         self.meta.steps.get(&step).is_some_and(f)
     }
 
-    fn set(&mut self, step: Step, state: StepState) -> Result<(), Halt> {
-        self.meta.steps.insert(step, state);
-        self.meta
-            .save(self.dir)
-            .map_err(|e| Halt::Failed(step, format!("could not save progress: {e}")))
+    async fn save(&self, step: Step) -> Result<(), Halt> {
+        let (meta, dir) = (self.meta.clone(), self.dir.clone());
+        io(step, "could not save progress", move || meta.save(&dir)).await
     }
 
-    fn start(&mut self, step: Step) -> Result<(), Halt> {
-        self.set(step, StepState::Running)?;
+    async fn set(&mut self, step: Step, state: StepState) -> Result<(), Halt> {
+        self.meta.steps.insert(step, state);
+        self.save(step).await
+    }
+
+    async fn start(&mut self, step: Step) -> Result<(), Halt> {
+        self.set(step, StepState::Running).await?;
         self.emit(JobEvent::StepStarted(step));
         Ok(())
     }
 
-    fn finish(&mut self, step: Step) -> Result<(), Halt> {
-        self.set(step, StepState::Done)?;
+    async fn finish(&mut self, step: Step) -> Result<(), Halt> {
+        self.set(step, StepState::Done).await?;
         self.emit(JobEvent::StepDone(step));
         Ok(())
     }
 
     /// Starts `step` unless it is already running or done. False when it was already done.
-    fn begin(&mut self, step: Step) -> Result<bool, Halt> {
+    async fn begin(&mut self, step: Step) -> Result<bool, Halt> {
         if self.state_is(step, |s| matches!(s, StepState::Done)) {
             return Ok(false);
         }
         if !self.state_is(step, |s| matches!(s, StepState::Running)) {
-            self.start(step)?;
+            self.start(step).await?;
         }
         Ok(true)
     }
 
-    fn complete(&mut self, step: Step) -> Result<(), Halt> {
+    async fn complete(&mut self, step: Step) -> Result<(), Halt> {
         if self.state_is(step, |s| matches!(s, StepState::Done)) {
             Ok(())
         } else {
-            self.finish(step)
+            self.finish(step).await
         }
     }
 
@@ -411,7 +195,7 @@ impl Job<'_> {
                 Step::Outline | Step::Sections | Step::Coverage => {
                     self.generate(deps, settings, cancel).await?;
                 }
-                Step::Render => self.render()?,
+                Step::Render => self.render().await?,
             }
         }
         Ok(())
@@ -427,7 +211,7 @@ impl Job<'_> {
         let Some(session) = session else {
             return Err(Halt::Failed(step, SIGN_IN_MESSAGE.to_string()));
         };
-        self.start(step)?;
+        self.start(step).await?;
         let tx = self.tx.clone();
         let sink = move |f: f32| {
             let _ = tx.send(JobEvent::Progress(step, f));
@@ -435,7 +219,7 @@ impl Job<'_> {
         deps.download(&self.meta, session, &self.dir.join(AUDIO), &sink, cancel)
             .await
             .map_err(|e| halt(step, e))?;
-        self.finish(step)
+        self.finish(step).await
     }
 
     async fn transcribe<D: Deps>(
@@ -445,7 +229,25 @@ impl Job<'_> {
         cancel: &CancellationToken,
     ) -> Result<(), Halt> {
         let step = Step::Transcribe;
-        self.start(step)?;
+        let dir = self.dir.clone();
+        let audio = dir.join(AUDIO);
+        let (have_transcript, have_audio) = io(step, "could not inspect the lecture", {
+            let dir = dir.clone();
+            move || Ok::<_, String>((transcript_usable(&dir), dir.join(AUDIO).exists()))
+        })
+        .await?;
+
+        // A crash after the transcript was written but before `Done` was saved.
+        if have_transcript {
+            self.start(step).await?;
+            return self.finish_transcribe(settings).await;
+        }
+        if !have_audio {
+            self.meta.steps.insert(step, StepState::Pending);
+            return Err(Halt::Failed(Step::Download, AUDIO_MISSING.to_string()));
+        }
+
+        self.start(step).await?;
         let tx = self.tx.clone();
         let downloading = AtomicBool::new(false);
         let sink: Arc<dyn Fn(TranscribeProgress) + Send + Sync> = Arc::new(move |p| match p {
@@ -462,37 +264,48 @@ impl Job<'_> {
                 let _ = tx.send(JobEvent::Progress(step, f));
             }
         });
-        let audio = self.dir.join(AUDIO);
         let out = deps
             .transcribe(&audio, settings, &self.meta, sink, cancel)
             .await
             .map_err(|e| halt(step, e))?;
-        transcribe::write_outputs(self.dir, &out.segments)
-            .map_err(|e| Halt::Failed(step, e.to_string()))?;
-        if !settings.keep_audio
-            && let Err(e) = std::fs::remove_file(&audio)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(Halt::Failed(
-                step,
-                format!("could not delete the audio: {e}"),
-            ));
-        }
+        let segments = out.segments;
+        let write_dir = dir.clone();
+        io(step, "could not save the transcript", move || {
+            transcribe::write_outputs(&write_dir, &segments)
+        })
+        .await?;
         if !out.language.is_empty() {
             self.meta.language = Some(out.language);
         }
         self.meta.whisper_model = Some(out.model);
-        self.finish(step)
+        self.finish_transcribe(settings).await
     }
 
-    fn on_gen_event(&mut self, event: GenEvent) -> Result<(), Halt> {
+    /// Saves `Done` first; only then is the audio disposable, and failing to delete it is harmless.
+    async fn finish_transcribe(&mut self, settings: &Settings) -> Result<(), Halt> {
+        self.finish(Step::Transcribe).await?;
+        if !settings.keep_audio {
+            let audio = self.dir.join(AUDIO);
+            let removed = tokio::task::spawn_blocking(move || match std::fs::remove_file(audio) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            })
+            .await;
+            if let Ok(Err(e)) = removed {
+                eprintln!("could not delete the audio file: {e}");
+            }
+        }
+        Ok(())
+    }
+
+    async fn on_gen_event(&mut self, event: GenEvent) -> Result<(), Halt> {
         match event {
             GenEvent::Outline => {
-                self.begin(Step::Outline)?;
+                self.begin(Step::Outline).await?;
             }
             GenEvent::Section { index, total } => {
-                self.complete(Step::Outline)?;
-                if self.begin(Step::Sections)? {
+                self.complete(Step::Outline).await?;
+                if self.begin(Step::Sections).await? {
                     self.emit(JobEvent::Progress(
                         Step::Sections,
                         index as f32 / total.max(1) as f32,
@@ -504,9 +317,9 @@ impl Job<'_> {
                 }
             }
             GenEvent::Coverage | GenEvent::Fixing { .. } => {
-                self.complete(Step::Outline)?;
-                self.complete(Step::Sections)?;
-                self.begin(Step::Coverage)?;
+                self.complete(Step::Outline).await?;
+                self.complete(Step::Sections).await?;
+                self.begin(Step::Coverage).await?;
                 if matches!(event, GenEvent::Fixing { .. }) {
                     self.emit(JobEvent::Detail(
                         Step::Coverage,
@@ -524,32 +337,40 @@ impl Job<'_> {
         settings: &Settings,
         cancel: &CancellationToken,
     ) -> Result<(), Halt> {
-        let dir = self.dir;
-        let ctx =
-            build_context(dir, &self.meta, settings).map_err(|m| Halt::Failed(Step::Outline, m))?;
+        let dir = self.dir.clone();
+        let ctx = {
+            let (dir, meta, settings) = (dir.clone(), self.meta.clone(), settings.clone());
+            // Missing transcript files mean the transcription output is gone, not the outline.
+            io(Step::Transcribe, "Transcript unavailable", move || {
+                build_context(&dir, &meta, &settings)
+            })
+            .await?
+        };
         let (gtx, mut grx) = unbounded_channel();
         let sink = move |e: GenEvent| {
             let _ = gtx.send(e);
         };
-        let run = deps.generate(&ctx, dir, settings, &sink, cancel);
+        let run = deps.generate(&ctx, &dir, settings, &sink, cancel);
         tokio::pin!(run);
         let result = loop {
             tokio::select! {
                 biased;
-                Some(e) = grx.recv() => self.on_gen_event(e)?,
+                Some(e) = grx.recv() => self.on_gen_event(e).await?,
                 r = &mut run => break r,
             }
         };
         while let Ok(e) = grx.try_recv() {
-            self.on_gen_event(e)?;
+            self.on_gen_event(e).await?;
         }
         match result {
             Ok(document) => {
-                write_atomic(&dir.join(LMD), document.as_bytes()).map_err(|e| {
-                    Halt::Failed(Step::Coverage, format!("could not save the document: {e}"))
-                })?;
+                let dir = self.dir.clone();
+                io(Step::Coverage, "could not save the document", move || {
+                    write_atomic(&dir.join(LMD), document.as_bytes())
+                })
+                .await?;
                 for step in GEN_STEPS {
-                    self.complete(step)?;
+                    self.complete(step).await?;
                 }
                 Ok(())
             }
@@ -563,27 +384,27 @@ impl Job<'_> {
         }
     }
 
-    fn render(&mut self) -> Result<(), Halt> {
+    async fn render(&mut self) -> Result<(), Halt> {
         let step = Step::Render;
-        self.start(step)?;
-        let fail = |m: String| Halt::Failed(step, m);
-        let source = std::fs::read_to_string(self.dir.join(LMD))
-            .map_err(|e| fail(format!("could not read the document: {e}")))?;
-        let doc = lmd::parse(&source).map_err(|e| fail(e.to_string()))?;
-        let html = lmd::render_html(
-            &doc,
-            &lmd::RenderOptions {
-                dark: None,
-                lecture_id: self.meta.id.clone(),
-            },
-        );
-        write_atomic(&self.dir.join(HTML), html.as_bytes())
-            .map_err(|e| fail(format!("could not save the page: {e}")))?;
-        self.finish(step)
+        self.start(step).await?;
+        let (dir, id) = (self.dir.clone(), self.meta.id.clone());
+        let outcome = tokio::task::spawn_blocking(move || render_files(&dir, id))
+            .await
+            .map_err(|e| Halt::Failed(step, format!("background task failed: {e}")))?;
+        match outcome {
+            Ok(()) => self.finish(step).await,
+            Err(RenderError::Invalid(m)) => {
+                eprintln!("generated document is invalid: {m}");
+                // Re-reading the same file cannot help; send the user back to regenerate it.
+                self.meta.steps.insert(step, StepState::Pending);
+                Err(Halt::Failed(Step::Sections, INVALID_DOCUMENT.to_string()))
+            }
+            Err(RenderError::Io(m)) => Err(Halt::Failed(step, m)),
+        }
     }
 
     /// A cancelled step goes back to `Pending` so the lecture reads as paused, not failed.
-    fn pause(&mut self) {
+    async fn pause(&mut self) {
         let running: Vec<Step> = Step::ALL
             .into_iter()
             .filter(|s| self.state_is(*s, |st| matches!(st, StepState::Running)))
@@ -592,8 +413,28 @@ impl Job<'_> {
             self.meta.steps.insert(step, StepState::Pending);
         }
         // Best effort: a stale `Running` still reads as interrupted, which also resumes.
-        let _ = self.meta.save(self.dir);
+        let _ = self.save(Step::Download).await;
     }
+}
+
+enum RenderError {
+    Invalid(String),
+    Io(String),
+}
+
+fn render_files(dir: &Path, lecture_id: String) -> Result<(), RenderError> {
+    let source = std::fs::read_to_string(dir.join(LMD))
+        .map_err(|e| RenderError::Io(format!("could not read the document: {e}")))?;
+    let doc = lmd::parse(&source).map_err(|e| RenderError::Invalid(e.to_string()))?;
+    let html = lmd::render_html(
+        &doc,
+        &lmd::RenderOptions {
+            dark: None,
+            lecture_id,
+        },
+    );
+    write_atomic(&dir.join(HTML), html.as_bytes())
+        .map_err(|e| RenderError::Io(format!("could not save the page: {e}")))
 }
 
 /// Runs every remaining step of the lecture in `dir`, from `meta.next_step()`.
@@ -605,46 +446,68 @@ pub async fn run_job<D: Deps>(
     tx: &UnboundedSender<JobEvent>,
     cancel: &CancellationToken,
 ) {
-    let meta = match Meta::load(dir) {
-        Ok(m) => m,
-        Err(e) => {
+    let load_dir = dir.to_path_buf();
+    let loaded = tokio::task::spawn_blocking(move || Meta::load(&load_dir)).await;
+    let meta = match loaded {
+        Ok(Ok(m)) => m,
+        Ok(Err(e)) => {
             let _ = tx.send(JobEvent::Failed(
                 Step::Download,
                 format!("could not read the lecture: {e}"),
             ));
             return;
         }
+        Err(e) => {
+            let _ = tx.send(JobEvent::Failed(
+                Step::Download,
+                format!("background task failed: {e}"),
+            ));
+            return;
+        }
     };
-    let mut job = Job { dir, meta, tx };
+    let mut job = Job {
+        dir: dir.to_path_buf(),
+        meta,
+        tx,
+    };
     match job.run_all(deps, settings, session, cancel).await {
         Ok(()) => job.emit(JobEvent::Finished),
         Err(Halt::Cancelled) => {
-            job.pause();
+            job.pause().await;
             job.emit(JobEvent::Cancelled);
         }
         Err(Halt::Failed(step, message)) => {
-            let _ = job.set(
-                step,
-                StepState::Failed {
-                    message: message.clone(),
-                },
-            );
+            let _ = job
+                .set(
+                    step,
+                    StepState::Failed {
+                        message: message.clone(),
+                    },
+                )
+                .await;
             job.emit(JobEvent::Failed(step, message));
         }
     }
 }
 
-/// Resets `step` and every later step to `Pending` and drops the generation files they own.
+/// Resets `step` and every later step to `Pending` and drops the files they own.
+/// Blocking: call from `spawn_blocking`.
 pub fn reset_from(dir: &Path, step: Step) -> Result<(), LibraryError> {
     let mut meta = Meta::load(dir)?;
     for s in Step::ALL.into_iter().filter(|s| *s >= step) {
         meta.steps.insert(s, StepState::Pending);
     }
-    let gen_dir = dir.join(GEN_DIR);
-    let remove = |name: &str| match std::fs::remove_file(gen_dir.join(name)) {
+    let remove_in = |base: &Path, name: &str| match std::fs::remove_file(base.join(name)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     };
+    let gen_dir = dir.join(GEN_DIR);
+    let remove = |name: &str| remove_in(&gen_dir, name);
+    if step <= Step::Transcribe {
+        // Otherwise the stale transcript would be taken as finished work.
+        remove_in(dir, TRANSCRIPT_JSON)?;
+        remove_in(dir, TRANSCRIPT_TXT)?;
+    }
     match step {
         Step::Download | Step::Transcribe | Step::Outline => {
             match std::fs::remove_dir_all(&gen_dir) {
@@ -672,170 +535,12 @@ pub fn reset_from(dir: &Path, step: Step) -> Result<(), LibraryError> {
     Ok(())
 }
 
-/// Handle to a job started in this run of the app.
-#[derive(Clone)]
-pub struct JobHandle {
-    pub events: Signal<Vec<JobEvent>>,
-    pub started: Instant,
-    cancel: CancellationToken,
-}
-
-pub static JOBS: GlobalSignal<HashMap<String, JobHandle>> = Signal::global(HashMap::new);
-
-/// A job is live until it has sent a terminal event.
-pub fn is_live(id: &str) -> bool {
-    JOBS.read()
-        .get(id)
-        .is_some_and(|h| !h.events.read().last().is_some_and(JobEvent::is_terminal))
-}
-
-pub fn cancel_job(id: &str) {
-    if let Some(handle) = JOBS.peek().get(id) {
-        handle.cancel.cancel();
-    }
-}
-
-fn launch(id: String, dir: PathBuf, settings: Settings, session: Option<Session>) {
-    if is_live(&id) {
-        return;
-    }
-    let cancel = CancellationToken::new();
-    // Owned by the root scope: the job outlives whichever screen started it.
-    let events = Signal::new_in_scope(Vec::new(), ScopeId::ROOT);
-    JOBS.write().insert(
-        id,
-        JobHandle {
-            events,
-            started: Instant::now(),
-            cancel: cancel.clone(),
-        },
-    );
-    let (tx, mut rx) = unbounded_channel();
-    dioxus::core::spawn_forever(async move {
-        let mut events = events;
-        while let Some(event) = rx.recv().await {
-            push_event(&mut events.write(), event);
-        }
-    });
-    dioxus::core::spawn_forever(async move {
-        run_job(&RealDeps, &dir, &settings, session.as_ref(), &tx, &cancel).await;
-    });
-}
-
-fn find_dir(root: &Path, id: &str) -> Option<PathBuf> {
-    library::list(root)
-        .into_iter()
-        .find(|e| e.meta.id == id)
-        .map(|e| e.dir)
-}
-
-/// A directory for a new lecture; never one that already holds another lecture's metadata.
-fn free_dir(base: PathBuf) -> PathBuf {
-    if !base.join(library::META).exists() {
-        return base;
-    }
-    let name = base
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    (2..)
-        .map(|n| base.with_file_name(format!("{name} ({n})")))
-        .find(|p| !p.join(library::META).exists())
-        .unwrap_or(base)
-}
-
-fn same_host(a: &str, b: &str) -> bool {
-    a.trim_end_matches('/') == b.trim_end_matches('/')
-}
-
-/// Starts processing the lecture at `url`; returns its lecture id. A lecture already in the
-/// library is resumed rather than duplicated.
-pub async fn start_job(
-    url: &str,
-    mut settings: Settings,
-    session: Session,
-) -> Result<String, anyhow::Error> {
-    let lecture = parse_lecture_url(url)?;
-    if !same_host(&lecture.host, &settings.host) {
-        settings.host = lecture.host.clone();
-        // A corrupt settings file is never overwritten by a side effect.
-        if SETTINGS_ERROR.peek().is_none()
-            && let Err(e) = settings.save()
-        {
-            eprintln!("could not save the Panopto host: {e}");
-        }
-        *SETTINGS.write() = settings.clone();
-    }
-
-    let (id, dir) = match library::list(&settings.library_root)
-        .into_iter()
-        .find(|e| e.meta.id == lecture.delivery_id)
-    {
-        Some(existing) => (existing.meta.id, existing.dir),
-        None => {
-            let info = Client::new(session.clone()).delivery_info(&lecture).await?;
-            let date = info
-                .date
-                .unwrap_or_else(|| chrono::Local::now().date_naive());
-            let dir = free_dir(lecture_dir(
-                &settings.library_root,
-                &info.course,
-                date,
-                &info.title,
-            ));
-            std::fs::create_dir_all(&dir)?;
-            Meta {
-                id: lecture.delivery_id.clone(),
-                source_url: url.trim().to_string(),
-                host: lecture.host.clone(),
-                title: info.title,
-                course: info.course,
-                date,
-                duration_secs: info.duration_secs,
-                language: None,
-                whisper_model: None,
-                steps: BTreeMap::new(),
-                created_at: chrono::Utc::now(),
-            }
-            .save(&dir)?;
-            (lecture.delivery_id, dir)
-        }
-    };
-    launch(id.clone(), dir, settings, Some(session));
-    Ok(id)
-}
-
-/// Continues a paused, failed or interrupted lecture from its next step.
-pub fn resume_job(id: &str) {
-    let settings = SETTINGS.peek().clone();
-    let session = SESSION.peek().clone();
-    if let Some(dir) = find_dir(&settings.library_root, id) {
-        launch(id.to_string(), dir, settings, session);
-    }
-}
-
-/// Re-runs the lecture from `step`, discarding that step's and later steps' results.
-pub fn retry_from(id: &str, step: Step) {
-    if is_live(id) {
-        return;
-    }
-    let settings = SETTINGS.peek().clone();
-    let session = SESSION.peek().clone();
-    let Some(dir) = find_dir(&settings.library_root, id) else {
-        return;
-    };
-    if let Err(e) = reset_from(&dir, step) {
-        eprintln!("could not reset the lecture: {e}");
-        return;
-    }
-    launch(id.to_string(), dir, settings, session);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pipeline::deps::Transcript;
     use library::LectureStatus;
+    use std::collections::BTreeMap;
     use std::sync::Mutex;
     use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -1173,11 +878,24 @@ mod tests {
             assert!(!gen_dir.join(f).exists(), "{f} should be gone");
         }
 
+        write_transcript(d.path());
         reset_from(d.path(), Step::Outline).unwrap();
         assert!(!gen_dir.exists());
+        assert!(
+            d.path().join(TRANSCRIPT_JSON).exists(),
+            "Outline reset keeps the transcript"
+        );
         assert_eq!(
             Meta::load(d.path()).unwrap().next_step(),
             Some(Step::Outline)
+        );
+
+        reset_from(d.path(), Step::Transcribe).unwrap();
+        assert!(!d.path().join(TRANSCRIPT_JSON).exists());
+        assert!(!d.path().join(TRANSCRIPT_TXT).exists());
+        assert_eq!(
+            Meta::load(d.path()).unwrap().next_step(),
+            Some(Step::Transcribe)
         );
     }
 
@@ -1203,6 +921,7 @@ mod tests {
         done(&mut m, &[Step::Download]);
         m.steps.insert(Step::Transcribe, StepState::Running);
         let d = dir_with(&m);
+        std::fs::write(d.path().join(AUDIO), b"wav").unwrap();
         assert_eq!(
             Meta::load(d.path()).unwrap().status(),
             LectureStatus::Interrupted(Step::Transcribe)
@@ -1213,6 +932,150 @@ mod tests {
         assert_eq!(events.last(), Some(&JobEvent::Finished));
     }
 
+    fn write_transcript(dir: &Path) {
+        transcribe::write_outputs(
+            dir,
+            &[Segment {
+                start_ms: 0,
+                end_ms: 1000,
+                text: "hello".into(),
+            }],
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn finished_transcript_is_not_redone_after_a_crash() {
+        let mut m = meta();
+        done(&mut m, &[Step::Download]);
+        m.steps.insert(Step::Transcribe, StepState::Running);
+        m.language = Some("fr".into());
+        let d = dir_with(&m);
+        write_transcript(d.path());
+        // No audio on disk: it was deleted just before the crash.
+        let fake = Fake::default();
+        let events = run(&fake, d.path(), &settings(), Some(&session())).await;
+        assert_eq!(fake.called(), ["generate"]);
+        assert_eq!(events.last(), Some(&JobEvent::Finished));
+        assert_eq!(
+            Meta::load(d.path()).unwrap().steps[&Step::Transcribe],
+            StepState::Done
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_audio_without_transcript_sends_user_back_to_download() {
+        let mut m = meta();
+        done(&mut m, &[Step::Download]);
+        let d = dir_with(&m);
+        let fake = Fake::default();
+        let events = run(&fake, d.path(), &settings(), Some(&session())).await;
+        assert_eq!(
+            events.last(),
+            Some(&JobEvent::Failed(Step::Download, AUDIO_MISSING.into()))
+        );
+        assert!(fake.called().is_empty());
+        assert_eq!(
+            Meta::load(d.path()).unwrap().next_step(),
+            Some(Step::Download)
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_document_is_blamed_on_sections() {
+        let mut m = meta();
+        for s in [
+            Step::Download,
+            Step::Transcribe,
+            Step::Outline,
+            Step::Sections,
+            Step::Coverage,
+        ] {
+            m.steps.insert(s, StepState::Done);
+        }
+        let d = dir_with(&m);
+        std::fs::write(d.path().join(LMD), "no front matter here").unwrap();
+        let events = run(&Fake::default(), d.path(), &settings(), None).await;
+        assert_eq!(
+            events.last(),
+            Some(&JobEvent::Failed(Step::Sections, INVALID_DOCUMENT.into()))
+        );
+        let m = Meta::load(d.path()).unwrap();
+        assert_eq!(m.steps[&Step::Render], StepState::Pending);
+        assert!(matches!(m.steps[&Step::Sections], StepState::Failed { .. }));
+        assert!(!d.path().join(HTML).exists());
+    }
+
+    #[tokio::test]
+    async fn missing_transcript_files_are_blamed_on_transcribe() {
+        let mut m = meta();
+        done(&mut m, &[Step::Download, Step::Transcribe]);
+        let d = dir_with(&m);
+        let fake = Fake::default();
+        let events = run(&fake, d.path(), &settings(), None).await;
+        assert!(matches!(
+            events.last(),
+            Some(JobEvent::Failed(Step::Transcribe, _))
+        ));
+        assert!(fake.called().is_empty());
+        assert_eq!(
+            Meta::load(d.path()).unwrap().status(),
+            LectureStatus::Failed(Step::Transcribe)
+        );
+    }
+
+    #[tokio::test]
+    async fn not_authorized_fails_with_sign_in_message() {
+        struct Denied;
+        impl Deps for Denied {
+            async fn download(
+                &self,
+                _: &Meta,
+                _: &Session,
+                _: &Path,
+                _: &(dyn Fn(f32) + Send + Sync),
+                _: &CancellationToken,
+            ) -> Result<(), StepError> {
+                Err(StepError::NotAuthorized)
+            }
+            async fn transcribe(
+                &self,
+                _: &Path,
+                _: &Settings,
+                _: &Meta,
+                _: Arc<dyn Fn(TranscribeProgress) + Send + Sync>,
+                _: &CancellationToken,
+            ) -> Result<Transcript, StepError> {
+                unreachable!()
+            }
+            async fn generate(
+                &self,
+                _: &GenContext,
+                _: &Path,
+                _: &Settings,
+                _: &(dyn Fn(GenEvent) + Send + Sync),
+                _: &CancellationToken,
+            ) -> Result<String, StepError> {
+                unreachable!()
+            }
+        }
+        let d = dir_with(&meta());
+        let (tx, mut rx) = unbounded_channel();
+        run_job(
+            &Denied,
+            d.path(),
+            &settings(),
+            Some(&session()),
+            &tx,
+            &CancellationToken::new(),
+        )
+        .await;
+        assert_eq!(
+            drain(&mut rx).last(),
+            Some(&JobEvent::Failed(Step::Download, SIGN_IN_MESSAGE.into()))
+        );
+    }
+
     #[test]
     fn language_names_and_durations() {
         assert_eq!(language_name("de"), "German");
@@ -1220,21 +1083,5 @@ mod tests {
         assert_eq!(format_duration(59.6), "1:00");
         assert_eq!(format_duration(3725.0), "1:02:05");
         assert_eq!(format_duration(754.0), "12:34");
-    }
-
-    #[test]
-    fn progress_and_detail_events_coalesce() {
-        let mut v = Vec::new();
-        for e in [
-            JobEvent::StepStarted(Step::Download),
-            JobEvent::Progress(Step::Download, 0.1),
-            JobEvent::Progress(Step::Download, 0.2),
-            JobEvent::Detail(Step::Download, "a".into()),
-            JobEvent::Progress(Step::Download, 0.3),
-        ] {
-            push_event(&mut v, e);
-        }
-        assert_eq!(v.len(), 4);
-        assert_eq!(v[1], JobEvent::Progress(Step::Download, 0.2));
     }
 }

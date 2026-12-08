@@ -1,5 +1,5 @@
 use dioxus::prelude::*;
-use panopto::{PanoptoError, parse_lecture_url};
+use panopto::parse_lecture_url;
 
 use crate::pipeline::start_job;
 use crate::state::{ROUTE, Route, SESSION, SETTINGS};
@@ -16,6 +16,9 @@ pub fn NewLectureView() -> Element {
     let signed_in = SESSION.read().is_some();
 
     let start = move |_| {
+        if busy() {
+            return;
+        }
         let Some(session) = SESSION.peek().clone() else {
             return;
         };
@@ -27,13 +30,6 @@ pub fn NewLectureView() -> Element {
             match result {
                 Ok(id) => *ROUTE.write() = Route::Job(id),
                 Err(e) => {
-                    if matches!(
-                        e.downcast_ref::<PanoptoError>(),
-                        Some(PanoptoError::NotAuthorized)
-                    ) {
-                        // The saved session is for another host or has expired.
-                        *SESSION.write() = None;
-                    }
                     error.set(Some(e.to_string()));
                 }
             }

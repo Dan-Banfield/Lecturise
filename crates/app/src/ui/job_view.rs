@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use dioxus::prelude::*;
@@ -31,38 +32,83 @@ fn last_detail(events: &[JobEvent], step: Step) -> Option<&str> {
     })
 }
 
-fn load_meta(id: &str) -> Option<Meta> {
-    let root = SETTINGS.peek().library_root.clone();
+fn load_meta(root: std::path::PathBuf, id: String) -> Option<Meta> {
     library::list(&root)
         .into_iter()
         .find(|e| e.meta.id == id)
         .map(|e| e.meta)
 }
 
+/// Step states after replaying this job's events over the states saved on disk.
+fn apply_events(
+    mut steps: BTreeMap<Step, StepState>,
+    events: &[JobEvent],
+) -> BTreeMap<Step, StepState> {
+    let reset_running = |steps: &mut BTreeMap<Step, StepState>, keep: Option<Step>| {
+        for (s, st) in steps.iter_mut() {
+            if Some(*s) != keep && matches!(st, StepState::Running) {
+                *st = StepState::Pending;
+            }
+        }
+    };
+    for event in events {
+        match event {
+            JobEvent::StepStarted(s) => {
+                steps.insert(*s, StepState::Running);
+            }
+            JobEvent::StepDone(s) => {
+                steps.insert(*s, StepState::Done);
+            }
+            JobEvent::Failed(s, message) => {
+                reset_running(&mut steps, None);
+                steps.insert(
+                    *s,
+                    StepState::Failed {
+                        message: message.clone(),
+                    },
+                );
+            }
+            JobEvent::Cancelled => reset_running(&mut steps, None),
+            JobEvent::Progress(..) | JobEvent::Detail(..) | JobEvent::Finished => {}
+        }
+    }
+    steps
+}
+
 #[component]
 pub fn JobView(id: String) -> Element {
-    // Re-read the metadata whenever this job emits an event (it is saved before each one).
+    // The saved metadata is read once per job run (off the UI thread); step states after that
+    // come from replaying the job's events over it.
     let job_id = id.clone();
-    let meta = use_memo(use_reactive!(|job_id| {
-        let _events = JOBS.read().get(&job_id).map(|h| h.events.read().len());
-        load_meta(&job_id)
-    }));
-    let mut tick = use_signal(|| 0u32);
-    use_future(move || async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            tick += 1;
-        }
-    });
-
-    let route_id = id.clone();
-    use_effect(move || {
-        if meta().is_some_and(|m| m.next_step().is_none()) {
-            *ROUTE.write() = Route::Viewer(route_id.clone());
+    let base = use_resource(move || {
+        // Reload when a new job run replaces the handle, since resets change the saved states.
+        let _run = JOBS.read().get(&job_id).map(|h| h.started);
+        let root = SETTINGS.peek().library_root.clone();
+        let job_id = job_id.clone();
+        async move {
+            tokio::task::spawn_blocking(move || load_meta(root, job_id))
+                .await
+                .ok()
+                .flatten()
         }
     });
 
     let live = pipeline::is_live(&id);
+    let mut tick = use_signal(|| 0u32);
+    // Ticks (and so re-renders) only while the job runs; restarts when `live` changes.
+    let tick_id = id.clone();
+    use_resource(move || {
+        let live = pipeline::is_live(&tick_id);
+        async move {
+            if live {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    tick += 1;
+                }
+            }
+        }
+    });
+
     let events: Vec<JobEvent> = JOBS
         .read()
         .get(&id)
@@ -77,7 +123,11 @@ pub fn JobView(id: String) -> Element {
         None
     };
 
-    let Some(meta) = meta() else {
+    let loaded = base.read().clone();
+    let Some(loaded) = loaded else {
+        return rsx! { section { class: "screen", p { class: "muted", "Loading..." } } };
+    };
+    let Some(meta) = loaded else {
         return rsx! {
             section { class: "screen",
                 h1 { "Lecture" }
@@ -85,15 +135,29 @@ pub fn JobView(id: String) -> Element {
             }
         };
     };
-    let state_of = |s: Step| meta.steps.get(&s).cloned().unwrap_or(StepState::Pending);
+    let steps = apply_events(meta.steps.clone(), &events);
+    let state_of = |s: Step| steps.get(&s).cloned().unwrap_or(StepState::Pending);
+    let all_done = Step::ALL
+        .into_iter()
+        .all(|s| state_of(s) == StepState::Done);
+
+    let route_id = id.clone();
+    use_effect(use_reactive!(|all_done| {
+        if all_done {
+            *ROUTE.write() = Route::Viewer(route_id.clone());
+        }
+    }));
+
     let failed = Step::ALL.into_iter().find_map(|s| match state_of(s) {
         StepState::Failed { message } => Some((s, message)),
         _ => None,
     });
-    let can_resume = !live && failed.is_none() && meta.next_step().is_some();
+    let can_resume = !live && failed.is_none() && !all_done;
     let paused =
-        can_resume && !events.is_empty() || matches!(events.last(), Some(JobEvent::Cancelled));
-    let sign_in_needed = failed.as_ref().is_some_and(|(_, m)| m.contains("sign in"));
+        (can_resume && !events.is_empty()) || matches!(events.last(), Some(JobEvent::Cancelled));
+    let sign_in_needed = failed
+        .as_ref()
+        .is_some_and(|(_, m)| m == pipeline::SIGN_IN_MESSAGE);
 
     let cancel_id = id.clone();
     let resume_id = id.clone();
@@ -177,5 +241,33 @@ pub fn JobView(id: String) -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_replay_over_saved_states() {
+        let saved = BTreeMap::from([
+            (Step::Download, StepState::Done),
+            (Step::Transcribe, StepState::Running),
+        ]);
+        let steps = apply_events(
+            saved.clone(),
+            &[
+                JobEvent::StepStarted(Step::Transcribe),
+                JobEvent::StepDone(Step::Transcribe),
+                JobEvent::StepStarted(Step::Render),
+                JobEvent::Failed(Step::Sections, "bad".into()),
+            ],
+        );
+        assert_eq!(steps[&Step::Transcribe], StepState::Done);
+        assert_eq!(steps[&Step::Render], StepState::Pending);
+        assert!(matches!(steps[&Step::Sections], StepState::Failed { .. }));
+
+        let paused = apply_events(saved, &[JobEvent::Cancelled]);
+        assert_eq!(paused[&Step::Transcribe], StepState::Pending);
     }
 }
