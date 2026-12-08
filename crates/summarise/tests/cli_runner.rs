@@ -63,3 +63,39 @@ async fn missing_binary_is_claude_missing() {
         "Claude CLI not found — install Claude Code and sign in"
     );
 }
+
+fn echo_runner(var: &str) -> CliRunner {
+    let mut r = CliRunner::new(env!("CARGO_BIN_EXE_fake-claude"), None);
+    r.env = vec![(var.into(), "1".into())];
+    r
+}
+
+#[tokio::test]
+async fn call_is_isolated_from_the_users_claude_setup() {
+    let args = echo_runner("FAKE_CLAUDE_PRINT_ARGS").run(req()).await.unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    let i = args.iter().position(|a| *a == "--setting-sources").unwrap();
+    assert_eq!(args[i + 1], "project");
+    assert!(args.contains(&"--strict-mcp-config"));
+    assert!(!args.contains(&"--bare"));
+
+    let cwd = echo_runner("FAKE_CLAUDE_PRINT_CWD").run(req()).await.unwrap();
+    let here = std::env::current_dir().unwrap();
+    assert_ne!(std::path::Path::new(&cwd), here);
+    assert!(!std::path::Path::new(&cwd).exists(), "temp dir is removed after the call");
+}
+
+#[tokio::test]
+async fn slow_claude_is_killed_with_a_clear_error() {
+    let mut r = CliRunner::new(env!("CARGO_BIN_EXE_fake-claude"), None);
+    r.env = vec![("FAKE_CLAUDE_SLEEP_MS".into(), "5000".into())];
+    r.timeout = std::time::Duration::from_millis(200);
+    let start = std::time::Instant::now();
+    match r.run(req()).await {
+        Err(SummariseError::Claude(m)) => {
+            assert_eq!(m, "Claude took too long to respond (15 min) — try again")
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    assert!(start.elapsed() < std::time::Duration::from_secs(3));
+}

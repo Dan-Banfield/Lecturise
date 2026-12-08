@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::time::Duration;
 
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
@@ -28,18 +29,28 @@ pub struct CliRunner {
     pub model: Option<String>,
     /// Extra environment variables for the child process.
     pub env: Vec<(String, String)>,
+    /// Longest a single call may take before the child is killed.
+    pub timeout: Duration,
 }
+
+/// Default per-call limit.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const TIMEOUT_MESSAGE: &str = "Claude took too long to respond (15 min) — try again";
 
 impl CliRunner {
     pub fn new(bin: impl Into<PathBuf>, model: Option<String>) -> Self {
-        Self { bin: bin.into(), model, env: Vec::new() }
+        Self { bin: bin.into(), model, env: Vec::new(), timeout: CALL_TIMEOUT }
     }
 
-    fn command(&self, req: &ClaudeRequest) -> Command {
+    fn command(&self, req: &ClaudeRequest, cwd: &std::path::Path) -> Command {
         let mut cmd = Command::new(&self.bin);
+        // An empty directory, so no project CLAUDE.md or settings are picked up.
+        cmd.current_dir(cwd);
         cmd.args(["-p", "--output-format", "json", "--tools", "", "--no-session-persistence"])
             .arg("--system-prompt")
-            .arg(&req.system);
+            .arg(&req.system)
+            // Ignore the user's own Claude Code user/local settings and MCP servers.
+            .args(["--setting-sources", "project", "--strict-mcp-config"]);
         if let Some(schema) = &req.json_schema {
             cmd.arg("--json-schema").arg(schema);
         }
@@ -57,7 +68,9 @@ impl CliRunner {
 
 impl Runner for CliRunner {
     async fn run(&self, req: ClaudeRequest) -> Result<String, SummariseError> {
-        let mut child = self.command(&req).spawn().map_err(|e| match e.kind() {
+        let cwd = tempfile::tempdir()
+            .map_err(|e| SummariseError::Claude(format!("could not create a work dir: {e}")))?;
+        let mut child = self.command(&req, cwd.path()).spawn().map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => SummariseError::ClaudeMissing,
             _ => SummariseError::Claude(format!("could not start claude: {e}")),
         })?;
@@ -69,9 +82,10 @@ impl Runner for CliRunner {
                 let _ = stdin.write_all(&input).await;
             });
         }
-        let out = child
-            .wait_with_output()
+        // Dropping the timed-out future drops the child, which kills it.
+        let out = tokio::time::timeout(self.timeout, child.wait_with_output())
             .await
+            .map_err(|_| SummariseError::Claude(TIMEOUT_MESSAGE.to_string()))?
             .map_err(|e| SummariseError::Claude(format!("claude did not finish: {e}")))?;
 
         match parse_result(&out.stdout) {
