@@ -1,0 +1,25 @@
++++
+title = "Sorting Algorithms"
+course = "CSC2024"
+date = "2026-12-08"
+source = "https://newcastle.cloud.panopto.eu/Panopto/Pages/Viewer.aspx?id=abc"
+duration = "50:12"
++++
+
+# Sorting
+
+Merge sort splits the input in half.
+
+```widget:quiz
+{"question":"Worst-case time of merge sort?","options":["O(n)","O(n log n)"],"answer":1,"explanations":["Too fast.","Correct."]}
+```
+
+## Key terms
+
+A *stable* sort preserves the order of equal keys.
+
+```widget:flashcards
+{"cards":[{"id":"stable","front":"Stable sort?","back":"Keeps equal keys in order."},{"id":"inplace","front":"In-place?","back":"O(1) extra space."}]}
+```
+
+That is all for today.

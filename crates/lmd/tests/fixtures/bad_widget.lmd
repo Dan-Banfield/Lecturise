@@ -1,0 +1,17 @@
++++
+title = "Bad"
+course = "CSC2024"
+date = "2026-12-08"
+source = "x"
+duration = "10:00"
++++
+
+Intro.
+
+```widget:quiz
+{"question":"Q?","options":["a","b"],"answer":3,"explanations":["x","y"]}
+```
+
+```widget:poll
+{}
+```

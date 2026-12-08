@@ -8,3 +8,5 @@ serde_json = "1"
 thiserror = "2"
 chrono = { version = "0.4", features = ["serde"] }
 tempfile = "3"
+pulldown-cmark = "0.13"
+toml = "0.9"

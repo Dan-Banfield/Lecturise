@@ -1,0 +1,11 @@
+[package]
+name = "lmd"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+pulldown-cmark = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }
