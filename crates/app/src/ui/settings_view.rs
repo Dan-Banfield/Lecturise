@@ -51,13 +51,6 @@ pub fn SettingsView() -> Element {
     rsx! {
         section { class: "screen",
             h1 { "Settings" }
-            if let Some(err) = SETTINGS_ERROR() {
-                div { class: "banner", role: "alert",
-                    strong { "Your settings file could not be read" }
-                    p { "{err}" }
-                    p { "Defaults are in use. Saving will replace the file." }
-                }
-            }
             form { class: "card form", onsubmit: move |e| e.prevent_default(),
                 h2 { "Panopto" }
                 label { class: "field",

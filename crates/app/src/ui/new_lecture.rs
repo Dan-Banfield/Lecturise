@@ -7,5 +7,6 @@ pub fn NewLectureView() -> Element {
             title: "New lecture".to_string(),
             blurb: "Paste a Panopto link to turn a lecture into a study document.".to_string(),
         }
+        super::SignInButton {}
     }
 }

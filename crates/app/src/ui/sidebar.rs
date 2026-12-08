@@ -27,6 +27,7 @@ pub fn Sidebar() -> Element {
                     }
                 }
             }
+            div { class: "sidebar-footer", super::SignInButton {} }
         }
     }
 }

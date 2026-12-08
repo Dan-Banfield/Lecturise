@@ -16,12 +16,10 @@ pub enum Route {
     Settings,
 }
 
-pub static SETTINGS: GlobalSignal<Settings> =
-    Signal::global(|| Settings::load().unwrap_or_default());
-/// Set when the settings file exists but could not be parsed; defaults are in use.
-pub static SETTINGS_ERROR: GlobalSignal<Option<String>> =
-    Signal::global(|| Settings::load().err().map(|e| e.to_string()));
+/// Defaults until `App` loads the settings file once at startup.
+pub static SETTINGS: GlobalSignal<Settings> = Signal::global(Settings::default);
+/// Set at startup when the settings file exists but could not be parsed; defaults are in use.
+pub static SETTINGS_ERROR: GlobalSignal<Option<String>> = Signal::global(|| None);
 pub static ROUTE: GlobalSignal<Route> = Signal::global(|| Route::Library);
-/// Read and written by the Panopto login flow in a later task.
-#[allow(dead_code)]
+/// The captured Recap (Panopto) session; `None` when signed out.
 pub static SESSION: GlobalSignal<Option<panopto::Session>> = Signal::global(|| None);

@@ -69,6 +69,15 @@ body {
 .nav-item:hover { background: var(--hover); color: var(--text); }
 .nav-item.active { background: var(--active); color: var(--text); font-weight: 600; }
 
+.sidebar-footer { margin-top: auto; padding: var(--s2) var(--s1) 0; }
+.signin { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.signin-state { font-size: 13px; }
+button.linkish {
+  all: unset; cursor: pointer; font-size: 13px; color: var(--muted); text-decoration: underline;
+}
+button.linkish:hover { color: var(--text); }
+button.primary:disabled { opacity: 0.6; cursor: default; }
+
 .content { flex: 1; min-width: 0; overflow-y: auto; padding: var(--s4) var(--s5); }
 .screen { max-width: 760px; margin: 0 auto; }
 h1 { font-size: 24px; letter-spacing: -0.015em; margin: 0 0 var(--s3); }

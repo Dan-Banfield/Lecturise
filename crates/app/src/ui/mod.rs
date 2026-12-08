@@ -5,15 +5,28 @@ mod library_view;
 mod new_lecture;
 mod settings_view;
 mod sidebar;
+mod signin;
 mod viewer;
 
 use dioxus::prelude::*;
 
+use crate::auth;
 use crate::deps::{DepStatus, check_deps};
-use crate::state::{ROUTE, Route, SETTINGS};
+use crate::settings::Settings;
+use crate::state::{ROUTE, Route, SETTINGS, SETTINGS_ERROR};
+
+pub use signin::SignInButton;
 
 #[component]
 pub fn App() -> Element {
+    // Settings are loaded once; both signals derive from that single result.
+    use_hook(|| {
+        match Settings::load() {
+            Ok(settings) => *SETTINGS.write() = settings,
+            Err(e) => *SETTINGS_ERROR.write() = Some(e.to_string()),
+        }
+        spawn(auth::restore_session());
+    });
     let deps = use_resource(|| async {
         let settings = SETTINGS.peek().clone();
         tokio::task::spawn_blocking(move || check_deps(&settings))
@@ -30,6 +43,13 @@ pub fn App() -> Element {
         div { class: "app",
             sidebar::Sidebar {}
             main { class: "content",
+                if let Some(err) = SETTINGS_ERROR() {
+                    div { class: "banner", role: "alert",
+                        strong { "Your settings file could not be read" }
+                        p { "{err}" }
+                        p { "Defaults are in use. Saving will replace the file." }
+                    }
+                }
                 if !failed.is_empty() {
                     div { class: "banner", role: "alert",
                         strong { "Some tools are missing" }
