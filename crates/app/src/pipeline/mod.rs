@@ -7,6 +7,7 @@
 mod deps;
 mod job;
 mod launch;
+mod throttle;
 
 use library::Step;
 

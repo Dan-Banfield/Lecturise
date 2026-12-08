@@ -16,6 +16,7 @@ use summarise::{GenContext, GenEvent};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 
+use super::throttle::SharedThrottle;
 use super::deps::{Deps, StepError, TranscribeProgress};
 use super::{JobEvent, MODEL_DOWNLOAD_DETAIL, SIGN_IN_MESSAGE};
 use crate::settings::Settings;
@@ -213,8 +214,11 @@ impl Job<'_> {
         };
         self.start(step).await?;
         let tx = self.tx.clone();
+        let throttle = SharedThrottle::default();
         let sink = move |f: f32| {
-            let _ = tx.send(JobEvent::Progress(step, f));
+            if throttle.allow(f) {
+                let _ = tx.send(JobEvent::Progress(step, f));
+            }
         };
         deps.download(&self.meta, session, &self.dir.join(AUDIO), &sink, cancel)
             .await
@@ -250,18 +254,23 @@ impl Job<'_> {
         self.start(step).await?;
         let tx = self.tx.clone();
         let downloading = AtomicBool::new(false);
+        let throttle = SharedThrottle::default();
         let sink: Arc<dyn Fn(TranscribeProgress) + Send + Sync> = Arc::new(move |p| match p {
             TranscribeProgress::ModelDownload(f) => {
                 if !downloading.swap(true, Ordering::Relaxed) {
                     let _ = tx.send(JobEvent::Detail(step, MODEL_DOWNLOAD_DETAIL.to_string()));
                 }
-                let _ = tx.send(JobEvent::Progress(step, f));
+                if throttle.allow(f) {
+                    let _ = tx.send(JobEvent::Progress(step, f));
+                }
             }
             TranscribeProgress::Transcribing(f) => {
                 if downloading.swap(false, Ordering::Relaxed) {
                     let _ = tx.send(JobEvent::Detail(step, "Transcribing".to_string()));
                 }
-                let _ = tx.send(JobEvent::Progress(step, f));
+                if throttle.allow(f) {
+                    let _ = tx.send(JobEvent::Progress(step, f));
+                }
             }
         });
         let out = deps
