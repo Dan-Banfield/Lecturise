@@ -7,7 +7,7 @@ use library::{Meta, Step, StepState};
 use crate::pipeline::{self, JOBS, JobEvent, format_duration};
 use crate::state::{ROUTE, Route, SETTINGS};
 
-fn step_label(step: Step) -> &'static str {
+pub(super) fn step_label(step: Step) -> &'static str {
     match step {
         Step::Download => "Download audio",
         Step::Transcribe => "Transcribe speech",
@@ -124,10 +124,27 @@ pub fn JobView(id: String) -> Element {
     };
 
     let loaded = base.read().clone();
+    // Hooks must run on every render, so the route effect sits above the early returns.
+    let steps = loaded
+        .as_ref()
+        .and_then(Option::as_ref)
+        .map(|meta| apply_events(meta.steps.clone(), &events));
+    let all_done = steps.as_ref().is_some_and(|s| {
+        Step::ALL
+            .into_iter()
+            .all(|k| s.get(&k) == Some(&StepState::Done))
+    });
+    let route_id = id.clone();
+    use_effect(use_reactive!(|all_done| {
+        if all_done {
+            *ROUTE.write() = Route::Viewer(route_id.clone());
+        }
+    }));
+
     let Some(loaded) = loaded else {
         return rsx! { section { class: "screen", p { class: "muted", "Loading..." } } };
     };
-    let Some(meta) = loaded else {
+    let (Some(meta), Some(steps)) = (loaded, steps) else {
         return rsx! {
             section { class: "screen",
                 h1 { "Lecture" }
@@ -135,18 +152,7 @@ pub fn JobView(id: String) -> Element {
             }
         };
     };
-    let steps = apply_events(meta.steps.clone(), &events);
     let state_of = |s: Step| steps.get(&s).cloned().unwrap_or(StepState::Pending);
-    let all_done = Step::ALL
-        .into_iter()
-        .all(|s| state_of(s) == StepState::Done);
-
-    let route_id = id.clone();
-    use_effect(use_reactive!(|all_done| {
-        if all_done {
-            *ROUTE.write() = Route::Viewer(route_id.clone());
-        }
-    }));
 
     let failed = Step::ALL.into_iter().find_map(|s| match state_of(s) {
         StepState::Failed { message } => Some((s, message)),

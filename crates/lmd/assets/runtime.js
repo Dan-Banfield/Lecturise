@@ -4,6 +4,7 @@
  *   out: window.parent.postMessage({lecturise:"progress", lecture, widget, state}, "*")
  *   out: window.parent.postMessage({lecturise:"toc", items:[{id, text}]}, "*")
  *   in:  window.postMessage({lecturise:"restore", progress:{<widget id>: state}})
+ *   in:  window.postMessage({lecturise:"scroll", id})
  * Prose fields in widget props arrive as pre-rendered, trusted HTML; everything else is
  * inserted as text.
  */
@@ -725,6 +726,11 @@
   window.addEventListener("message", (event) => {
     if (event.source !== window && event.source !== window.parent) return;
     const data = event.data;
+    if (data && data.lecturise === "scroll" && typeof data.id === "string") {
+      const target = document.getElementById(data.id);
+      if (target) target.scrollIntoView({ block: "start" });
+      return;
+    }
     if (!data || data.lecturise !== "restore" || typeof data.progress !== "object" || !data.progress) return;
     for (const [id, state] of Object.entries(data.progress)) {
       const inst = instances.get(id);

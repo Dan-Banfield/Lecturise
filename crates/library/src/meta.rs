@@ -114,12 +114,13 @@ impl Meta {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
 pub struct LectureEntry {
     pub dir: PathBuf,
     pub meta: Meta,
 }
 
-/// Scan `<root>/<course>/<lecture>/meta.json`, skipping unreadable entries; newest first.
+/// Scan `<root>/<course>/<lecture>/meta.json`, skipping unreadable entries; newest first (date, then creation time).
 pub fn list(root: &Path) -> Vec<LectureEntry> {
     let mut out = Vec::new();
     let Ok(courses) = std::fs::read_dir(root) else {
@@ -136,7 +137,7 @@ pub fn list(root: &Path) -> Vec<LectureEntry> {
             }
         }
     }
-    out.sort_by_key(|e| std::cmp::Reverse(e.meta.date));
+    out.sort_by_key(|e| std::cmp::Reverse((e.meta.date, e.meta.created_at)));
     out
 }
 
@@ -229,5 +230,20 @@ mod tests {
         let l = list(root.path());
         assert_eq!(l.len(), 2);
         assert_eq!(l[0].dir, newer);
+    }
+
+    #[test]
+    fn same_date_ties_break_on_created_at_desc() {
+        let root = tempfile::tempdir().unwrap();
+        let (a, b) = (root.path().join("C/a"), root.path().join("C/b"));
+        for (dir, secs) in [(&a, 100), (&b, 200)] {
+            fs::create_dir_all(dir).unwrap();
+            let mut m = sample((2026, 1, 1));
+            m.created_at = DateTime::from_timestamp(secs, 0).unwrap();
+            m.save(dir).unwrap();
+        }
+        let l = list(root.path());
+        assert_eq!(l[0].dir, b);
+        assert_eq!(l[1].dir, a);
     }
 }

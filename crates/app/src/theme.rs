@@ -146,6 +146,62 @@ button.secondary:hover { background: var(--hover); }
 .step.failed .step-icon { color: var(--err); border-color: var(--err); }
 progress { width: 100%; height: 8px; accent-color: var(--accent); }
 
+.screen.wide { max-width: 880px; }
+.library-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin-bottom: var(--s3); }
+.library-head h1 { margin: 0; }
+.search { max-width: 260px; }
+.course { margin-bottom: var(--s3); }
+.lecture-list { display: flex; flex-direction: column; gap: var(--s1); }
+.lecture-card {
+  position: relative; display: flex; align-items: center; gap: var(--s2);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 14px var(--s2) 14px var(--s3);
+  transition: border-color 120ms, background 120ms;
+}
+.lecture-card:hover { border-color: var(--accent); }
+.lecture-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lecture-open {
+  all: unset; cursor: pointer; font-weight: 600; font-size: 16px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lecture-open::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }
+.lecture-open:focus-visible { outline: none; }
+.lecture-open:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lecture-resume { position: relative; z-index: 1; padding: 6px var(--s2); }
+.badge {
+  flex: none; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px;
+  background: var(--hover); color: var(--muted);
+}
+.badge.ready { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+.badge.failed { background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--err); }
+.badge.progress { background: var(--active); color: var(--accent); }
+.badge.interrupted { background: var(--warn-bg); color: var(--warn-text); }
+.actions.center { justify-content: center; margin-top: var(--s2); }
+input[type=search] { -webkit-appearance: none; appearance: none; }
+
+.content:has(.viewer) { padding: var(--s2) var(--s3); overflow: hidden; }
+.viewer { display: flex; flex-direction: column; height: calc(100vh - 2 * var(--s2)); gap: var(--s1); }
+.viewer-bar { display: flex; align-items: center; gap: var(--s2); padding-bottom: var(--s1); }
+.viewer-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.viewer-title strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.viewer-actions { display: flex; align-items: center; gap: var(--s1); }
+.viewer-actions button { padding: 6px 14px; }
+.viewer-body { flex: 1; min-height: 0; display: flex; gap: var(--s2); }
+.doc-frame { flex: 1; min-width: 0; height: 100%; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; }
+.toc, .transcript {
+  flex: none; overflow-y: auto; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s2);
+}
+.toc { width: 200px; display: flex; flex-direction: column; gap: 2px; }
+.transcript { width: 340px; }
+.toc-item {
+  all: unset; box-sizing: border-box; cursor: pointer; padding: 6px 10px; border-radius: 6px;
+  color: var(--muted); font-size: 14px; line-height: 1.35;
+}
+.toc-item:hover { background: var(--hover); color: var(--text); }
+.toc-item:focus-visible { outline: 2px solid var(--accent); }
+.transcript pre { margin: 0; white-space: pre-wrap; font: inherit; font-size: 13px; line-height: 1.6; }
+
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: 0; border-color: var(--accent); }

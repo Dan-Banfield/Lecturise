@@ -67,7 +67,7 @@ pub fn App() -> Element {
                     Route::Library => rsx! { library_view::LibraryView {} },
                     Route::NewLecture => rsx! { new_lecture::NewLectureView {} },
                     Route::Job(id) => rsx! { job_view::JobView { key: "{id}", id } },
-                    Route::Viewer(id) => rsx! { viewer::ViewerView { id } },
+                    Route::Viewer(id) => rsx! { viewer::ViewerView { key: "{id}", id } },
                     Route::Settings => rsx! { settings_view::SettingsView {} },
                 }
             }

@@ -225,6 +225,10 @@ pub fn retry_from(id: &str, step: Step) {
         let Some((_, dir)) = find_existing(settings.library_root.clone(), id.clone()).await else {
             return;
         };
+        // A job may have started while the library was being scanned.
+        if is_live(&id) {
+            return;
+        }
         let reset_dir = dir.clone();
         match tokio::task::spawn_blocking(move || reset_from(&reset_dir, step)).await {
             Ok(Ok(())) => launch(id, dir, settings, session),

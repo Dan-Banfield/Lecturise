@@ -1,6 +1,8 @@
 mod auth;
 mod deps;
 mod pipeline;
+mod progress;
+mod protocol;
 mod settings;
 mod state;
 mod theme;
@@ -14,6 +16,7 @@ fn main() {
         .with_inner_size(LogicalSize::new(1200.0, 800.0));
     let cfg = Config::new()
         .with_menu(None)
+        .with_custom_protocol("lecturise", protocol::handler)
         .with_window(window)
         .with_custom_head(format!("<style>{}</style>", theme::APP_CSS));
     dioxus::LaunchBuilder::desktop()
