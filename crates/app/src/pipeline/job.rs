@@ -22,6 +22,7 @@ use super::{JobEvent, MODEL_DOWNLOAD_DETAIL, SIGN_IN_MESSAGE};
 use crate::settings::Settings;
 
 const INVALID_DOCUMENT: &str = "Generated document is invalid — regenerating will fix it";
+const WAITING_DETAIL: &str = "Waiting for another transcription to finish";
 const AUDIO_MISSING: &str = "The audio file is missing — download it again";
 
 /// English name for a Whisper language code; unknown codes are returned as they are.
@@ -263,6 +264,10 @@ impl Job<'_> {
                 if throttle.allow(f) {
                     let _ = tx.send(JobEvent::Progress(step, f));
                 }
+            }
+            TranscribeProgress::Waiting => {
+                downloading.store(true, Ordering::Relaxed);
+                let _ = tx.send(JobEvent::Detail(step, WAITING_DETAIL.to_string()));
             }
             TranscribeProgress::Transcribing(f) => {
                 if downloading.swap(false, Ordering::Relaxed) {

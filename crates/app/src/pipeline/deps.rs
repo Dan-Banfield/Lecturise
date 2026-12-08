@@ -62,7 +62,12 @@ impl From<SummariseError> for StepError {
 pub enum TranscribeProgress {
     ModelDownload(f32),
     Transcribing(f32),
+    /// Another job is transcribing; this one queues behind it.
+    Waiting,
 }
+
+/// One transcription at a time: jobs would share the model's `.part` file and thrash the cores.
+static TRANSCRIBE_LOCK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 pub struct Transcript {
     pub segments: Vec<Segment>,
@@ -151,6 +156,18 @@ impl Deps for RealDeps {
         on_progress: Arc<dyn Fn(TranscribeProgress) + Send + Sync>,
         cancel: &CancellationToken,
     ) -> Result<Transcript, StepError> {
+        let _permit = match TRANSCRIBE_LOCK.try_acquire() {
+            Ok(p) => p,
+            Err(_) => {
+                on_progress(TranscribeProgress::Waiting);
+                let p = tokio::select! {
+                    p = TRANSCRIBE_LOCK.acquire() => p.map_err(StepError::failed)?,
+                    () = cancel.cancelled() => return Err(StepError::Cancelled),
+                };
+                on_progress(TranscribeProgress::Transcribing(0.0));
+                p
+            }
+        };
         let spec = if settings.whisper_model == MODEL_TINY {
             &TINY
         } else {
@@ -213,5 +230,48 @@ impl Deps for RealDeps {
             summarise::generate(&runner, ctx, &GenStore::new(dir), on_event, cancel.clone())
                 .await?,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[tokio::test]
+    async fn second_transcription_waits_and_can_be_cancelled() {
+        let _held = TRANSCRIBE_LOCK.acquire().await.unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        let cancel = CancellationToken::new();
+        let c2 = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            c2.cancel();
+        });
+        let meta = Meta {
+            id: "i".into(),
+            source_url: String::new(),
+            host: String::new(),
+            title: "T".into(),
+            course: "C".into(),
+            date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            duration_secs: 1.0,
+            language: None,
+            whisper_model: None,
+            steps: Default::default(),
+            created_at: chrono::DateTime::from_timestamp(0, 0).unwrap(),
+        };
+        let r = RealDeps
+            .transcribe(
+                Path::new("/nonexistent.wav"),
+                &Settings::default(),
+                &meta,
+                Arc::new(move |p| log.lock().unwrap().push(p)),
+                &cancel,
+            )
+            .await;
+        assert!(matches!(r, Err(StepError::Cancelled)));
+        assert_eq!(*seen.lock().unwrap(), vec![TranscribeProgress::Waiting]);
     }
 }
