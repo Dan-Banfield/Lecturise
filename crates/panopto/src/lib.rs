@@ -30,6 +30,8 @@ pub enum PanoptoError {
     Http(#[from] reqwest::Error),
     #[error("File error: {0}")]
     Io(#[from] io::Error),
+    #[error("Cancelled")]
+    Cancelled,
     #[error("Bad JSON: {0}")]
     Json(#[from] serde_json::Error),
 }

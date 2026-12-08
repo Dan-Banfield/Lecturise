@@ -60,7 +60,15 @@ pub fn parse_progress_line(line: &str) -> Option<f64> {
 }
 
 fn classify_ffmpeg_failure(stderr: &str) -> PanoptoError {
-    if stderr.contains("403 Forbidden") || stderr.contains("401") {
+    if [
+        "401 Unauthorized",
+        "HTTP error 401",
+        "403 Forbidden",
+        "HTTP error 403",
+    ]
+    .iter()
+    .any(|m| stderr.contains(m))
+    {
         return PanoptoError::NotAuthorized;
     }
     let lines: Vec<&str> = stderr.lines().filter(|l| !l.contains("Cookie")).collect();
@@ -140,7 +148,7 @@ async fn run_ffmpeg(
             () = cancel.cancelled() => {
                 let _ = child.kill().await;
                 stderr_task.abort();
-                return Err(PanoptoError::Api("Download cancelled".into()));
+                return Err(PanoptoError::Cancelled);
             }
             line = lines.next_line() => match line {
                 Ok(Some(l)) => {
@@ -150,7 +158,16 @@ async fn run_ffmpeg(
                         on_progress((secs / duration_secs).clamp(0.0, 1.0) as f32);
                     }
                 }
-                _ => break child.wait().await?,
+                _ => {
+                    tokio::select! {
+                        () = cancel.cancelled() => {
+                            let _ = child.kill().await;
+                            stderr_task.abort();
+                            return Err(PanoptoError::Cancelled);
+                        }
+                        st = child.wait() => break st?,
+                    }
+                }
             }
         }
     };
@@ -211,6 +228,8 @@ mod tests {
         assert!(matches!(e, PanoptoError::NotAuthorized));
         let e = classify_ffmpeg_failure("HTTP error 401 Unauthorized");
         assert!(matches!(e, PanoptoError::NotAuthorized));
+        let e = classify_ffmpeg_failure("size=401kB time=00:00:01\nConversion failed!");
+        assert!(matches!(e, PanoptoError::Api(_)));
     }
 
     #[test]
@@ -256,20 +275,86 @@ mod tests {
         assert!(st.success());
     }
 
+    /// A FIFO fed in real time by a producer ffmpeg, so the download runs slowly.
+    struct Slow {
+        fifo: PathBuf,
+        producer: std::process::Child,
+    }
+
+    impl Slow {
+        fn new(dir: &Path, secs: u32) -> Slow {
+            let fifo = dir.join("slow.wav");
+            assert!(
+                std::process::Command::new("mkfifo")
+                    .arg(&fifo)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let producer = std::process::Command::new("ffmpeg")
+                .args(["-y", "-loglevel", "error", "-re", "-f", "lavfi", "-i"])
+                .arg(format!("sine=d={secs}:r=16000"))
+                .args(["-f", "wav"])
+                .arg(&fifo)
+                .stdin(Stdio::null())
+                .spawn()
+                .unwrap();
+            Slow { fifo, producer }
+        }
+    }
+
+    impl Drop for Slow {
+        fn drop(&mut self) {
+            let _ = self.producer.kill();
+            let _ = self.producer.wait();
+        }
+    }
+
+    async fn collect_progress(secs: u32, duration: f64) -> Vec<f32> {
+        let d = tempfile::tempdir().unwrap();
+        let slow = Slow::new(d.path(), secs);
+        let out = d.path().join("o.wav");
+        let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let g2 = got.clone();
+        download_audio(
+            slow.fifo.to_str().unwrap(),
+            &session(),
+            &out,
+            duration,
+            move |p| g2.lock().unwrap().push(p),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        std::mem::take(&mut *got.lock().unwrap())
+    }
+
     #[tokio::test]
-    async fn download_local_file_end_to_end() {
+    async fn progress_is_monotonic_with_intermediate_values() {
+        let v = collect_progress(8, 8.0).await;
+        assert_eq!(v.last(), Some(&1.0));
+        assert!(v.iter().all(|p| (0.0..=1.0).contains(p)));
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "{v:?}");
+        assert!(v[..v.len() - 1].iter().any(|p| *p < 1.0), "{v:?}");
+    }
+
+    #[tokio::test]
+    async fn zero_duration_reports_only_final() {
+        assert_eq!(collect_progress(2, 0.0).await, vec![1.0]);
+    }
+
+    #[tokio::test]
+    async fn local_file_end_to_end_is_16k_mono() {
         let d = tempfile::tempdir().unwrap();
         let input = d.path().join("in.wav");
         make_sine(&input);
         let out = d.path().join("sub/out.wav");
-        let last = std::sync::Arc::new(std::sync::Mutex::new(0.0f32));
-        let l2 = last.clone();
         download_audio(
             input.to_str().unwrap(),
             &session(),
             &out,
             2.0,
-            move |p| *l2.lock().unwrap() = p,
+            |_| {},
             CancellationToken::new(),
         )
         .await
@@ -277,11 +362,10 @@ mod tests {
         let spec = hound::WavReader::open(&out).unwrap().spec();
         assert_eq!((spec.sample_rate, spec.channels), (16000, 1));
         assert!(!tmp_path(&out).exists());
-        assert_eq!(*last.lock().unwrap(), 1.0);
     }
 
     #[tokio::test]
-    async fn failure_removes_tmp_and_cancel_stops() {
+    async fn missing_input_fails_and_leaves_no_files() {
         let d = tempfile::tempdir().unwrap();
         let out = d.path().join("o.wav");
         let r = download_audio(
@@ -293,12 +377,33 @@ mod tests {
             CancellationToken::new(),
         )
         .await;
-        assert!(r.is_err());
+        assert!(matches!(r, Err(PanoptoError::Api(_))));
         assert!(!tmp_path(&out).exists() && !out.exists());
+    }
 
+    #[tokio::test]
+    async fn cancel_kills_ffmpeg_promptly() {
+        let d = tempfile::tempdir().unwrap();
+        let slow = Slow::new(d.path(), 600);
+        let out = d.path().join("o.wav");
         let c = CancellationToken::new();
-        c.cancel();
-        let r = download_audio("/nonexistent.wav", &session(), &out, 1.0, |_| {}, c).await;
-        assert!(r.is_err());
+        let c2 = c.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            c2.cancel();
+        });
+        let start = std::time::Instant::now();
+        let r = download_audio(
+            slow.fifo.to_str().unwrap(),
+            &session(),
+            &out,
+            600.0,
+            |_| {},
+            c,
+        )
+        .await;
+        assert!(matches!(r, Err(PanoptoError::Cancelled)), "{r:?}");
+        assert!(start.elapsed() < std::time::Duration::from_secs(3));
+        assert!(!tmp_path(&out).exists() && !out.exists());
     }
 }

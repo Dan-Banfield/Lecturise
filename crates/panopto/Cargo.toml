@@ -16,4 +16,4 @@ tokio-util.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 hound.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
