@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::prompts::analyst_system;
-use crate::sections::validate_fragment;
+use crate::sections::{format_mmss, parse_mmss, validate_fragment};
 use crate::{ClaudeRequest, GenContext, Runner, SummariseError};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,10 +79,17 @@ pub async fn outline<R: Runner>(r: &R, ctx: &GenContext) -> Result<Outline, Summ
         json_schema: Some(OUTLINE_SCHEMA.to_string()),
     };
     let raw = r.run(req).await?;
-    let outline: Outline = serde_json::from_str(raw.trim())
+    let mut outline: Outline = serde_json::from_str(raw.trim())
         .map_err(|e| SummariseError::BadResponse(format!("outline is not valid JSON: {e}")))?;
     if outline.sections.is_empty() {
         return Err(SummariseError::BadResponse("outline has no sections".into()));
+    }
+    for s in &mut outline.sections {
+        if let (Some(a), Some(b)) = (parse_mmss(&s.start), parse_mmss(&s.end))
+            && b <= a
+        {
+            s.end = format_mmss(a + 60_000);
+        }
     }
     if !outline.pretest.is_empty() {
         let issues = validate_fragment(&crate::pipeline::pretest_block(&outline.pretest));
@@ -121,6 +128,14 @@ mod tests {
         let r = FakeRunner::queue(&[r#"{"sections":[]}"#, "not json"]);
         assert!(matches!(outline(&r, &ctx()).await, Err(SummariseError::BadResponse(_))));
         assert!(matches!(outline(&r, &ctx()).await, Err(SummariseError::BadResponse(_))));
+    }
+
+    #[tokio::test]
+    async fn outline_repairs_inverted_range() {
+        let bad = outline_json(1).replace(r#""start":"0:00","end":"2:00""#, r#""start":"5:00","end":"5:00""#);
+        let r = FakeRunner::queue(&[&bad]);
+        let o = outline(&r, &ctx()).await.unwrap();
+        assert_eq!((o.sections[0].start.as_str(), o.sections[0].end.as_str()), ("5:00", "06:00"));
     }
 
     #[tokio::test]

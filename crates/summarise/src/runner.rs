@@ -98,10 +98,11 @@ fn parse_result(stdout: &[u8]) -> Option<Result<String, SummariseError>> {
         let msg = if result.is_empty() { "Claude reported an error" } else { result };
         return Some(Err(SummariseError::Claude(msg.to_string())));
     }
-    Some(Ok(match obj.get("structured_output") {
-        Some(v) if !v.is_null() => v.to_string(),
-        _ => result.to_string(),
-    }))
+    Some(match obj.get("structured_output") {
+        Some(v) if !v.is_null() => Ok(v.to_string()),
+        _ if result.trim().is_empty() => Err(SummariseError::BadResponse("Claude returned an empty response".into())),
+        _ => Ok(result.to_string()),
+    })
 }
 
 fn last_lines(text: &str, n: usize) -> String {

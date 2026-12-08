@@ -37,6 +37,12 @@ async fn cli_runner_is_error_maps_to_claude_error() {
 }
 
 #[tokio::test]
+async fn empty_result_is_a_bad_response() {
+    let out = r#"{"type":"result","is_error":false,"result":"  \n"}"#;
+    assert!(matches!(runner(out, 0).run(req()).await, Err(SummariseError::BadResponse(_))));
+}
+
+#[tokio::test]
 async fn nonzero_exit_without_json_is_claude_error() {
     match runner("", 3).run(req()).await {
         Err(SummariseError::Claude(_)) => {}

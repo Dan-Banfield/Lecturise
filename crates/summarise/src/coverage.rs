@@ -50,9 +50,12 @@ const TASK: &str = "TASK: coverage check\n\n\
     - missed: substantive points the lecturer made (definitions, claims, results, examples, \
     warnings, exam advice) that the document leaves out or gets materially wrong. Give the number \
     of the section where each belongs and a one-sentence detail saying exactly what is missing.\n\
-    - unsupported: statements in the lecture sections that the transcript does not support, \
-    including invented facts, numbers or examples. Primers are allowed to go beyond the lecture, so \
-    ignore them. Give the section number and quote or describe the claim.\n\n\
+    - unsupported: factual claims in the lecture sections that go beyond or contradict what the \
+    lecture says: new facts, results, definitions or comparisons presented as lecture content. \
+    Illustrative examples, analogies, worked numbers and practice questions that apply the \
+    lecture's own facts are allowed and must NOT be flagged, nor should helpful framing. Primers \
+    are allowed to go beyond the lecture, so ignore them. Give the section number and quote or \
+    describe the claim.\n\n\
     Report only real problems, not style or wording. Return empty lists when there are none.\n\n";
 
 /// Coverage pass: missed points and unsupported claims per section.

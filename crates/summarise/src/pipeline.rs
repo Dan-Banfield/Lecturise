@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use library::{GEN_DIR, write_atomic};
 use tokio_util::sync::CancellationToken;
 
+use crate::sections::check_fragment;
 use crate::{Coverage, CoverageIssue, GenContext, Outline, Runner, SummariseError, coverage, outline, primers, section};
 
 /// Progress of a generation run. `Section::total` counts the closing as a final step.
@@ -48,6 +49,18 @@ impl GenStore {
     fn write(&self, name: &str, text: &str) -> io::Result<()> {
         std::fs::create_dir_all(&self.dir)?;
         write_atomic(&self.dir.join(name), text.as_bytes())
+    }
+
+    /// Drops everything derived from the outline (sections, primers, closing, coverage).
+    fn clear_derived(&self) -> io::Result<()> {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else { return Ok(()) };
+        for entry in entries {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            if name.starts_with("section-") || [PRIMERS_FILE, CLOSING_FILE, COVERAGE_FILE].contains(&name.as_str()) {
+                self.remove(&name)?;
+            }
+        }
+        Ok(())
     }
 
     fn remove(&self, name: &str) -> io::Result<()> {
@@ -114,6 +127,7 @@ async fn guard<T>(
 async fn cached<F>(
     store: &GenStore,
     name: &str,
+    needs_heading: bool,
     cancel: &CancellationToken,
     make: impl FnOnce() -> F,
 ) -> Result<String, SummariseError>
@@ -123,7 +137,9 @@ where
     if cancel.is_cancelled() {
         return Err(SummariseError::Cancelled);
     }
-    if let Some(text) = store.read(name)? {
+    if let Some(text) = store.read(name)?
+        && check_fragment(&text, needs_heading).is_empty()
+    {
         return Ok(text);
     }
     let text = guard(cancel, make()).await?;
@@ -148,28 +164,34 @@ pub async fn generate<R: Runner>(
         Some(o) => o,
         None => {
             let o = guard(&cancel, outline(r, ctx)).await?;
+            store.clear_derived()?;
             store.write(OUTLINE_FILE, &serde_json::to_string_pretty(&o).unwrap_or_default())?;
             o
         }
     };
     let n = outline.sections.len();
 
-    let intro = cached(store, PRIMERS_FILE, &cancel, || primers(r, ctx, &outline)).await?;
+    let intro = cached(store, PRIMERS_FILE, false, &cancel, || primers(r, ctx, &outline)).await?;
 
     let mut sections = Vec::with_capacity(n);
     for index in 0..n {
         on_event(GenEvent::Section { index, total: n + 1 });
-        let text = cached(store, &section_file(index), &cancel, || section(r, ctx, &outline, index, &[])).await?;
+        let text = cached(store, &section_file(index), true, &cancel, || section(r, ctx, &outline, index, &[])).await?;
         sections.push(text);
     }
     on_event(GenEvent::Section { index: n, total: n + 1 });
-    let closing = cached(store, CLOSING_FILE, &cancel, || section(r, ctx, &outline, n, &[])).await?;
+    let closing = cached(store, CLOSING_FILE, true, &cancel, || section(r, ctx, &outline, n, &[])).await?;
 
     let mut document = assemble(ctx, &outline, &intro, &sections, &closing);
 
     on_event(GenEvent::Coverage);
     if store.read(COVERAGE_FILE)?.is_none() {
-        let report = guard(&cancel, coverage(r, ctx, &document)).await?;
+        // The document is complete at this point, so a failed check is not worth losing it for.
+        let report = match guard(&cancel, coverage(r, ctx, &document)).await {
+            Ok(report) => report,
+            Err(e @ (SummariseError::Cancelled | SummariseError::Io(_))) => return Err(e),
+            Err(_) => return finish(document),
+        };
         let flagged = findings_by_section(&report, n);
         if !flagged.is_empty() {
             on_event(GenEvent::Fixing { sections: flagged.keys().copied().collect() });
@@ -181,6 +203,10 @@ pub async fn generate<R: Runner>(
         store.write(COVERAGE_FILE, &serde_json::to_string_pretty(&report).unwrap_or_default())?;
     }
 
+    finish(document)
+}
+
+fn finish(document: String) -> Result<String, SummariseError> {
     let issues = lmd::validate(&document);
     if issues.is_empty() { Ok(document) } else { Err(SummariseError::InvalidLmd(issues)) }
 }
@@ -307,6 +333,44 @@ mod tests {
         assert_eq!(count(&r, "write section 1 of 2"), 0);
         assert_eq!(count(&r, "write section 2 of 2"), 1);
         assert_eq!(count(&r, "TASK: write the introduction"), 1);
+    }
+
+    #[tokio::test]
+    async fn corrupt_cached_section_is_regenerated() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = GenStore::new(dir.path());
+        store.write(OUTLINE_FILE, &outline_json(2)).unwrap();
+        store.write("section-00.lmd", "").unwrap();
+        store.write("section-01.lmd", &section_lmd(1).replace(r#""answer":1"#, r#""answer":7"#)).unwrap();
+        let r = router(CLEAN, 2);
+        let doc = generate(&r, &ctx(), &store, |_| {}, CancellationToken::new()).await.unwrap();
+        assert_eq!(lmd::validate(&doc), vec![]);
+        assert_eq!(count(&r, "write section 1 of 2"), 1);
+        assert_eq!(count(&r, "write section 2 of 2"), 1);
+    }
+
+    #[tokio::test]
+    async fn regenerating_outline_drops_old_derived_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = GenStore::new(dir.path());
+        store.write(OUTLINE_FILE, "corrupt").unwrap();
+        store.write("section-00.lmd", "## Stale [0:00]\n\nOLD\n").unwrap();
+        store.write("section-07.lmd", "## Stale [0:00]\n\nOLD\n").unwrap();
+        store.write(PRIMERS_FILE, "OLD primers").unwrap();
+        let r = router(CLEAN, 1);
+        let doc = generate(&r, &ctx(), &store, |_| {}, CancellationToken::new()).await.unwrap();
+        assert!(!doc.contains("OLD"));
+        assert!(!dir.path().join("gen/section-07.lmd").exists());
+        assert_eq!(count(&r, "write section 1 of 1"), 1);
+    }
+
+    #[tokio::test]
+    async fn failed_coverage_call_keeps_the_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = router("not json", 1);
+        let doc = generate(&r, &ctx(), &GenStore::new(dir.path()), |_| {}, CancellationToken::new()).await.unwrap();
+        assert_eq!(lmd::validate(&doc), vec![]);
+        assert!(!dir.path().join("gen/coverage.json").exists());
     }
 
     #[tokio::test]

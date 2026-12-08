@@ -19,11 +19,11 @@ pub(crate) fn parse_mmss(s: &str) -> Option<i64> {
     let parts: Vec<i64> =
         s.trim().split(':').map(|p| p.parse::<i64>().ok().filter(|n| *n >= 0)).collect::<Option<_>>()?;
     let secs = match parts[..] {
-        [m, s] => m * 60 + s,
-        [h, m, s] => h * 3600 + m * 60 + s,
+        [m, s] if s < 60 => m.checked_mul(60)?.checked_add(s)?,
+        [h, m, s] if s < 60 && m < 60 => h.checked_mul(3600)?.checked_add(m * 60 + s)?,
         _ => return None,
     };
-    Some(secs * 1000)
+    secs.checked_mul(1000)
 }
 
 pub(crate) fn format_mmss(ms: i64) -> String {
@@ -66,12 +66,33 @@ pub(crate) fn validate_fragment(fragment: &str) -> Vec<Issue> {
         .collect()
 }
 
+/// Issues for a fragment: LMD validation, non-empty, and (for sections) a leading `## ` heading.
+pub(crate) fn check_fragment(fragment: &str, needs_heading: bool) -> Vec<Issue> {
+    if fragment.trim().is_empty() {
+        return vec![Issue { line: 1, message: "the fragment is empty".into() }];
+    }
+    let mut issues = Vec::new();
+    if needs_heading && !fragment.trim_start().starts_with("## ") {
+        issues.push(Issue {
+            line: 1,
+            message: "the fragment must start with a `## ` section heading".into(),
+        });
+    }
+    issues.extend(validate_fragment(fragment));
+    issues
+}
+
 /// One generation call, with fence stripping, validation, and a single repair call.
-async fn produce<R: Runner>(r: &R, ctx: &GenContext, stdin: String) -> Result<String, SummariseError> {
+async fn produce<R: Runner>(
+    r: &R,
+    ctx: &GenContext,
+    stdin: String,
+    needs_heading: bool,
+) -> Result<String, SummariseError> {
     let system = writer_system(ctx, WRITER_ROLE);
     let first = r.run(ClaudeRequest { system: system.clone(), stdin, json_schema: None }).await?;
     let fragment = strip_wrapping_fence(&first);
-    let issues = validate_fragment(&fragment);
+    let issues = check_fragment(&fragment, needs_heading);
     if issues.is_empty() {
         return Ok(fragment);
     }
@@ -83,7 +104,7 @@ async fn produce<R: Runner>(r: &R, ctx: &GenContext, stdin: String) -> Result<St
     );
     let second = r.run(ClaudeRequest { system, stdin, json_schema: None }).await?;
     let repaired = strip_wrapping_fence(&second);
-    let issues = validate_fragment(&repaired);
+    let issues = check_fragment(&repaired, needs_heading);
     if issues.is_empty() { Ok(repaired) } else { Err(SummariseError::InvalidLmd(issues)) }
 }
 
@@ -132,16 +153,17 @@ pub async fn section<R: Runner>(
             return Err(SummariseError::BadResponse(format!("no section {index} in a {n}-section outline")));
         }
     };
-    produce(r, ctx, stdin).await
+    produce(r, ctx, stdin, true).await
 }
 
 fn section_request(ctx: &GenContext, outline: &Outline, index: usize, findings: &[CoverageIssue]) -> String {
     let spec = &outline.sections[index];
     let n = outline.sections.len();
     let slice = match (parse_mmss(&spec.start), parse_mmss(&spec.end)) {
-        (Some(a), Some(b)) if !ctx.segments.is_empty() => transcript_slice(&ctx.segments, a, b),
-        _ => ctx.transcript_txt.clone(),
+        (Some(a), Some(b)) => transcript_slice(&ctx.segments, a, b),
+        _ => String::new(),
     };
+    let slice = if slice.trim().is_empty() { ctx.transcript_txt.clone() } else { slice };
     let key_points: String = spec.key_points.iter().map(|p| format!("- {p}\n")).collect();
     let primer_topics: String = outline.primers.iter().map(|p| format!("- {}\n", p.topic)).collect();
     format!(
@@ -216,7 +238,7 @@ pub async fn primers<R: Runner>(
          below.\n\n{primer_part}\n\nSECTIONS OF THE LECTURE:\n{}",
         outline_overview(outline)
     );
-    produce(r, ctx, stdin).await
+    produce(r, ctx, stdin, false).await
 }
 
 #[cfg(test)]
@@ -262,6 +284,38 @@ mod tests {
         assert!(req.stdin.contains("middle one") && !req.stdin.contains("outro"));
         assert!(req.system.contains("Second-year Computer Science undergraduate"));
         assert!(req.json_schema.is_none());
+    }
+
+    #[tokio::test]
+    async fn out_of_range_section_sends_full_transcript() {
+        let mut o = outline_of(1);
+        o.sections[0].start = "90:00".into();
+        o.sections[0].end = "95:00".into();
+        let r = FakeRunner::queue(&[&section_lmd(0)]);
+        section(&r, &ctx(), &o, 0, &[]).await.unwrap();
+        assert!(r.recorded()[0].stdin.contains("Hashing maps keys to buckets"));
+    }
+
+    #[tokio::test]
+    async fn empty_or_headingless_fragment_goes_to_repair() {
+        for bad in ["   \n", "Just text, no heading.\n"] {
+            let r = FakeRunner::queue(&[bad, &section_lmd(0)]);
+            let out = section(&r, &ctx(), &outline_of(1), 0, &[]).await.unwrap();
+            assert!(out.starts_with("## Part 0"));
+            assert_eq!(r.recorded().len(), 2);
+            assert!(r.recorded()[1].stdin.contains("TASK: repair"));
+        }
+        let r = FakeRunner::queue(&["", ""]);
+        assert!(matches!(
+            section(&r, &ctx(), &outline_of(1), 0, &[]).await,
+            Err(SummariseError::InvalidLmd(_))
+        ));
+    }
+
+    #[test]
+    fn mmss_rejects_bad_seconds_and_overflow() {
+        assert_eq!(parse_mmss("1:75"), None);
+        assert_eq!(parse_mmss("99999999999999999:00"), None);
     }
 
     #[tokio::test]
