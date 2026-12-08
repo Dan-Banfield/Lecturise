@@ -128,6 +128,9 @@ fn fail(msg: &str) -> ! {
 
 /// Run the sign-in window; never returns (the process exits with the documented code).
 pub fn run(args: SigninArgs) -> ! {
+    // Read first: the watch below must compare against the parent that spawned us.
+    #[cfg(unix)]
+    let parent = std::os::unix::process::parent_id();
     let SigninArgs { host, out } = args;
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
@@ -176,8 +179,6 @@ pub fn run(args: SigninArgs) -> ! {
     }
 
     let deadline = Instant::now() + SIGNIN_TIMEOUT;
-    #[cfg(unix)]
-    let parent = std::os::unix::process::parent_id();
     event_loop.run(move |event, _, flow| {
         // Keep the window, context and webview alive for the whole loop.
         let _keep = (&window, &context);
