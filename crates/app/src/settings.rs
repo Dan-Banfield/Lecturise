@@ -56,6 +56,14 @@ impl Default for Settings {
     }
 }
 
+/// Replaces a leading `~` with the home directory (`~` alone or `~/...`).
+fn expand_tilde(p: &Path) -> PathBuf {
+    match (p.strip_prefix("~"), dirs::home_dir()) {
+        (Ok(rest), Some(home)) => home.join(rest),
+        _ => p.to_path_buf(),
+    }
+}
+
 impl Settings {
     pub fn path() -> Result<PathBuf, SettingsError> {
         Ok(dirs::config_dir()
@@ -75,14 +83,20 @@ impl Settings {
 
     pub fn load_from(path: &Path) -> Result<Self, SettingsError> {
         match std::fs::read_to_string(path) {
-            Ok(text) => Ok(toml::from_str(&text)?),
+            Ok(text) => {
+                let mut s: Self = toml::from_str(&text)?;
+                s.library_root = expand_tilde(&s.library_root);
+                Ok(s)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.into()),
         }
     }
 
     pub fn save_to(&self, path: &Path) -> Result<(), SettingsError> {
-        let text = toml::to_string_pretty(self)?;
+        let mut expanded = self.clone();
+        expanded.library_root = expand_tilde(&self.library_root);
+        let text = toml::to_string_pretty(&expanded)?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -150,5 +164,20 @@ mod tests {
             .insert("MATH1".into(), "First-year maths".into());
         assert_eq!(s.background_for("MATH1"), "First-year maths");
         assert_eq!(s.background_for("OTHER"), s.background_default);
+    }
+
+    #[test]
+    fn leading_tilde_in_library_root_is_expanded() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        std::fs::write(&p, "library_root = \"~/Notes\"\n").unwrap();
+        let s = Settings::load_from(&p).unwrap();
+        let home = dirs::home_dir().unwrap();
+        assert_eq!(s.library_root, home.join("Notes"));
+        let mut s = Settings::default();
+        s.library_root = "~/Saved".into();
+        s.save_to(&p).unwrap();
+        assert_eq!(Settings::load_from(&p).unwrap().library_root, home.join("Saved"));
+        assert_eq!(expand_tilde(Path::new("/a/~b")), Path::new("/a/~b"));
     }
 }
