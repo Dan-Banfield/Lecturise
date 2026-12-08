@@ -131,6 +131,11 @@ pub fn LibraryView() -> Element {
     }
 }
 
+/// A running job keeps its progress screen; otherwise a finished document opens in the viewer.
+fn open_viewer(status: LectureStatus, live: bool, html_exists: bool) -> bool {
+    !live && (status == LectureStatus::Ready || html_exists)
+}
+
 #[component]
 fn LectureCard(entry: LectureEntry) -> Element {
     let meta = &entry.meta;
@@ -139,7 +144,7 @@ fn LectureCard(entry: LectureEntry) -> Element {
     let status = meta.status();
     let (class, text) = badge(status, live);
     // A finished document stays openable even if a later regenerate failed or paused.
-    let ready = status == LectureStatus::Ready || entry.dir.join(library::HTML).exists();
+    let ready = open_viewer(status, live, entry.dir.join(library::HTML).exists());
     let failed = matches!(status, LectureStatus::Failed(_));
     let can_resume = !live && meta.next_step().is_some();
     let duration = format_duration(meta.duration_secs);
@@ -234,5 +239,14 @@ mod tests {
         let s = LectureStatus::InProgress(Step::Sections);
         assert!(badge(s, false).1.starts_with("Paused"));
         assert!(badge(s, true).1.starts_with("In progress"));
+    }
+
+    #[test]
+    fn live_job_routes_to_progress_not_viewer() {
+        let s = LectureStatus::InProgress(Step::Sections);
+        assert!(!open_viewer(s, true, true));
+        assert!(open_viewer(s, false, true));
+        assert!(!open_viewer(s, false, false));
+        assert!(!open_viewer(LectureStatus::Ready, true, true));
     }
 }
