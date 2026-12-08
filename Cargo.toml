@@ -13,5 +13,7 @@ toml = "0.9"
 pulldown-latex = "0.8"
 insta = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "form"] }
-tokio = { version = "1", features = ["macros", "rt", "net", "io-util"] }
+tokio = { version = "1", features = ["macros", "rt", "net", "io-util", "process"] }
 url = "2"
+tokio-util = "0.7"
+hound = "3"

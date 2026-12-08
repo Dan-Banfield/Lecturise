@@ -1,10 +1,12 @@
 //! Panopto/Recap access: lecture URLs, session cookies, delivery info.
 
+mod audio;
 mod client;
 mod delivery;
 mod session;
 mod url;
 
+pub use audio::{download_audio, ffmpeg_args, parse_progress_line};
 pub use client::Client;
 pub use delivery::{DeliveryInfo, parse_delivery_info};
 pub use session::{AUTH_COOKIE, Session, StoredCookie};

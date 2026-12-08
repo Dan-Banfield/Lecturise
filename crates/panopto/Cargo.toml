@@ -10,7 +10,10 @@ thiserror.workspace = true
 chrono.workspace = true
 reqwest.workspace = true
 url.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-tokio.workspace = true
+hound.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
