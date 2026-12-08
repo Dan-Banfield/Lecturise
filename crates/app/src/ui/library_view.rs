@@ -6,7 +6,7 @@ use dioxus::prelude::*;
 use library::{LectureEntry, LectureStatus};
 
 use super::job_view::step_label;
-use crate::pipeline::{self, JOBS, format_duration};
+use crate::pipeline::{self, JOBS, JobEvent, format_duration};
 use crate::state::{ROUTE, Route, SETTINGS};
 
 /// Entries whose title or course contains `query` (case-insensitive); all when it is blank.
@@ -20,6 +20,11 @@ pub fn filter_entries<'a>(entries: &'a [LectureEntry], query: &str) -> Vec<&'a L
                 || e.meta.course.to_lowercase().contains(&query)
         })
         .collect()
+}
+
+/// Events after which a lecture's saved status differs.
+fn changes_status(event: &JobEvent) -> bool {
+    !matches!(event, JobEvent::Progress(..) | JobEvent::Detail(..))
 }
 
 /// Groups by course (alphabetical), keeping each course's entries in their given order.
@@ -49,8 +54,12 @@ fn badge(status: LectureStatus, live: bool) -> (&'static str, String) {
 pub fn LibraryView() -> Element {
     let entries = use_resource(|| {
         let root = SETTINGS().library_root;
-        // Rescan whenever a job makes progress, so badges stay current.
-        let _revision: usize = JOBS.read().values().map(|h| h.events.read().len()).sum();
+        // Rescan when a job changes a step's outcome, not on every progress tick.
+        let _revision: usize = JOBS
+            .read()
+            .values()
+            .map(|h| h.events.read().iter().filter(|e| changes_status(e)).count())
+            .sum();
         async move {
             tokio::task::spawn_blocking(move || library::list(&root))
                 .await

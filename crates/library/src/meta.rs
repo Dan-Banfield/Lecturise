@@ -137,8 +137,13 @@ pub fn list(root: &Path) -> Vec<LectureEntry> {
             }
         }
     }
-    out.sort_by_key(|e| std::cmp::Reverse((e.meta.date, e.meta.created_at)));
+    sort_entries(&mut out);
     out
+}
+
+/// Newest first: by date, then by creation time for lectures on the same day.
+pub fn sort_entries(entries: &mut [LectureEntry]) {
+    entries.sort_by_key(|e| std::cmp::Reverse((e.meta.date, e.meta.created_at)));
 }
 
 #[cfg(test)]
@@ -234,16 +239,25 @@ mod tests {
 
     #[test]
     fn same_date_ties_break_on_created_at_desc() {
-        let root = tempfile::tempdir().unwrap();
-        let (a, b) = (root.path().join("C/a"), root.path().join("C/b"));
-        for (dir, secs) in [(&a, 100), (&b, 200)] {
-            fs::create_dir_all(dir).unwrap();
-            let mut m = sample((2026, 1, 1));
-            m.created_at = DateTime::from_timestamp(secs, 0).unwrap();
-            m.save(dir).unwrap();
-        }
-        let l = list(root.path());
-        assert_eq!(l[0].dir, b);
-        assert_eq!(l[1].dir, a);
+        let entry = |name: &str, secs: i64| {
+            let mut meta = sample((2026, 1, 1));
+            meta.created_at = DateTime::from_timestamp(secs, 0).unwrap();
+            LectureEntry {
+                dir: name.into(),
+                meta,
+            }
+        };
+        let names = |v: &[LectureEntry]| {
+            v.iter()
+                .map(|e| e.dir.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        // Given in both orders, so a missing tiebreak cannot pass by input order.
+        let mut older_first = vec![entry("old", 100), entry("new", 200)];
+        sort_entries(&mut older_first);
+        assert_eq!(names(&older_first), ["new", "old"]);
+        let mut newer_first = vec![entry("new", 200), entry("old", 100)];
+        sort_entries(&mut newer_first);
+        assert_eq!(names(&newer_first), ["new", "old"]);
     }
 }

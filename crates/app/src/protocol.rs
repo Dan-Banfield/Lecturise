@@ -1,12 +1,11 @@
 //! The `lecturise://` protocol: serves a lecture's rendered document to the viewer iframe.
 
 use std::borrow::Cow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::RwLock;
 
-use dioxus::desktop::wry::WebViewId;
 use dioxus::desktop::wry::http::{Request, Response, StatusCode, header};
-
-use crate::settings::Settings;
+use dioxus::desktop::wry::{RequestAsyncResponder, WebViewId};
 
 /// The lecture id a request URL asks for. Only `lecture/<id>/lecture.html` resolves; wry's
 /// per-platform URL forms (`lecturise://lecture/..`, `http(s)://lecturise.lecture/..`) all work.
@@ -76,11 +75,22 @@ pub fn respond(root: &Path, url: &str) -> Response<Cow<'static, [u8]>> {
     res
 }
 
-/// Registered with the desktop `Config`; reads the library root at request time so a changed
-/// setting applies without a restart.
-pub fn handler(_id: WebViewId, req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
-    let root = Settings::load().unwrap_or_default().library_root;
-    respond(&root, &req.uri().to_string())
+/// The library root the protocol serves from; kept current by whoever changes the settings.
+static LIBRARY_ROOT: RwLock<PathBuf> = RwLock::new(PathBuf::new());
+
+pub fn set_library_root(root: PathBuf) {
+    *LIBRARY_ROOT.write().unwrap_or_else(|e| e.into_inner()) = root;
+}
+
+/// Registered with the desktop `Config`. The scan and file read run on a worker thread so the
+/// UI thread never blocks on disk.
+pub fn handler(_id: WebViewId, req: Request<Vec<u8>>, responder: RequestAsyncResponder) {
+    let root = LIBRARY_ROOT
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let url = req.uri().to_string();
+    std::thread::spawn(move || responder.respond(respond(&root, &url)));
 }
 
 #[cfg(test)]

@@ -16,21 +16,58 @@ use crate::state::{ROUTE, Route, SETTINGS};
 /// no message can be missed. Replaces any listener left by an earlier viewer.
 const BRIDGE_JS: &str = r#"
 if (window.__lecturiseBridge) window.removeEventListener("message", window.__lecturiseBridge);
+let seenFrame = false;
 window.__lecturiseBridge = (e) => {
   const frame = document.getElementById("doc");
+  if (frame) seenFrame = true;
+  else if (seenFrame) {
+    window.removeEventListener("message", window.__lecturiseBridge);
+    return;
+  }
   const d = e.data;
   if (frame && e.source === frame.contentWindow && d && typeof d === "object" && d.lecturise) {
     dioxus.send(d);
   }
 };
 window.addEventListener("message", window.__lecturiseBridge);
-dioxus.send({ bridge: "ready" });
+dioxus.send("ready");
 "#;
 
 #[derive(Clone, PartialEq)]
 struct TocItem {
     id: String,
     text: String,
+}
+
+const MAX_WIDGET_KEY: usize = 64;
+const MAX_STATE_BYTES: usize = 64 * 1024;
+
+/// A progress message worth saving: for this lecture, with a sane key and a bounded state.
+fn parse_progress(msg: &Value, lecture: &str) -> Option<(String, Value)> {
+    if msg.get("lecture")?.as_str()? != lecture {
+        return None;
+    }
+    let widget = msg.get("widget")?.as_str()?;
+    if widget.is_empty() || widget.chars().count() > MAX_WIDGET_KEY {
+        return None;
+    }
+    let state = msg.get("state")?.clone();
+    if serde_json::to_vec(&state).ok()?.len() > MAX_STATE_BYTES {
+        return None;
+    }
+    Some((widget.to_string(), state))
+}
+
+/// Percent-encodes everything but unreserved characters, for use in a URL path segment.
+fn encode_segment(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 fn parse_toc(msg: &Value) -> Vec<TocItem> {
@@ -106,24 +143,27 @@ fn Document(id: String, dir: PathBuf, meta: Meta) -> Element {
     let mut show_transcript = use_signal(|| false);
     let mut confirm_regen = use_signal(|| false);
     let mut notice = use_signal(|| None::<String>);
+    let mut regenerating = use_signal(|| false);
 
     let bridge_dir = dir.clone();
+    let bridge_lecture = meta.id.clone();
     use_future(move || {
         let dir = bridge_dir.clone();
+        let lecture_id = bridge_lecture.clone();
         async move {
             let mut eval = document::eval(BRIDGE_JS);
+            // The first message is our own script's handshake; the document is not rendered
+            // until then, so nothing it sends can pose as one.
+            if eval.recv::<Value>().await.is_err() {
+                return;
+            }
+            ready.set(true);
             while let Ok(msg) = eval.recv::<Value>().await {
-                if msg.get("bridge").is_some() {
-                    ready.set(true);
-                    continue;
-                }
                 match msg.get("lecturise").and_then(Value::as_str) {
                     Some("progress") => {
-                        let Some(widget) = msg.get("widget").and_then(Value::as_str) else {
+                        let Some((widget, state)) = parse_progress(&msg, &lecture_id) else {
                             continue;
                         };
-                        let widget = widget.to_string();
-                        let state = msg.get("state").cloned().unwrap_or(Value::Null);
                         let dir = dir.clone();
                         // Awaited in turn so saves land in the order they were sent.
                         match tokio::task::spawn_blocking(move || {
@@ -176,7 +216,11 @@ fn Document(id: String, dir: PathBuf, meta: Meta) -> Element {
         }
     });
 
-    let src = format!("lecturise://lecture/{id}/{}", library::HTML);
+    let src = format!(
+        "lecturise://lecture/{}/{}",
+        encode_segment(&id),
+        library::HTML
+    );
     let folder_dir = dir.clone();
     let regen_id = id.clone();
     let items = toc();
@@ -215,18 +259,38 @@ fn Document(id: String, dir: PathBuf, meta: Meta) -> Element {
                         button {
                             class: "primary",
                             r#type: "button",
+                            disabled: regenerating(),
                             onclick: {
                                 let regen_id = regen_id.clone();
                                 move |_| {
-                                    pipeline::retry_from(&regen_id, Step::Outline);
-                                    *ROUTE.write() = Route::Job(regen_id.clone());
+                                    let id = regen_id.clone();
+                                    spawn(async move {
+                                        regenerating.set(true);
+                                        // The reset and launch finish before the job screen
+                                        // opens, so it never sees the old finished state.
+                                        let (tx, rx) = tokio::sync::oneshot::channel();
+                                        let run_id = id.clone();
+                                        dioxus::core::spawn_forever(async move {
+                                            let launched =
+                                                pipeline::restart_from(&run_id, Step::Outline).await;
+                                            let _ = tx.send(launched);
+                                        });
+                                        let launched = rx.await.unwrap_or(false);
+                                        regenerating.set(false);
+                                        if !launched {
+                                            notice.set(Some("Could not start regenerating this lecture.".into()));
+                                        } else if *ROUTE.peek() == Route::Viewer(id.clone()) {
+                                            *ROUTE.write() = Route::Job(id);
+                                        }
+                                    });
                                 }
                             },
-                            "Regenerate"
+                            if regenerating() { "Regenerating..." } else { "Regenerate" }
                         }
                         button {
                             class: "secondary",
                             r#type: "button",
+                            disabled: regenerating(),
                             onclick: move |_| confirm_regen.set(false),
                             "Keep it"
                         }
@@ -288,6 +352,33 @@ fn Document(id: String, dir: PathBuf, meta: Meta) -> Element {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn progress_messages_are_validated() {
+        let ok =
+            json!({"lecturise": "progress", "lecture": "L", "widget": "q1", "state": {"a": 1}});
+        assert_eq!(
+            parse_progress(&ok, "L"),
+            Some(("q1".into(), json!({"a": 1})))
+        );
+        assert_eq!(parse_progress(&ok, "other"), None);
+        let long = "w".repeat(65);
+        assert_eq!(
+            parse_progress(&json!({"lecture": "L", "widget": long, "state": 1}), "L"),
+            None
+        );
+        let big = "x".repeat(MAX_STATE_BYTES + 1);
+        assert_eq!(
+            parse_progress(&json!({"lecture": "L", "widget": "q", "state": big}), "L"),
+            None
+        );
+    }
+
+    #[test]
+    fn ids_are_percent_encoded_for_the_url() {
+        assert_eq!(encode_segment("abc-1_2.x"), "abc-1_2.x");
+        assert_eq!(encode_segment("a/b ../é"), "a%2Fb%20..%2F%C3%A9");
+    }
 
     #[test]
     fn toc_items_are_read_and_malformed_ones_skipped() {

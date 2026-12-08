@@ -39,6 +39,7 @@ pub fn SettingsView() -> Element {
         next.background_per_course = parse_overrides(&overrides.peek());
         match next.save() {
             Ok(()) => {
+                crate::protocol::set_library_root(next.library_root.clone());
                 *SETTINGS.write() = next;
                 *SETTINGS_ERROR.write() = None;
                 status.set(Some(Ok("Settings saved.".into())));

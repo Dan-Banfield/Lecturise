@@ -22,8 +22,14 @@ pub fn App() -> Element {
     // Settings are loaded once; both signals derive from that single result.
     use_hook(|| {
         match Settings::load() {
-            Ok(settings) => *SETTINGS.write() = settings,
-            Err(e) => *SETTINGS_ERROR.write() = Some(e.to_string()),
+            Ok(settings) => {
+                crate::protocol::set_library_root(settings.library_root.clone());
+                *SETTINGS.write() = settings;
+            }
+            Err(e) => {
+                crate::protocol::set_library_root(SETTINGS.peek().library_root.clone());
+                *SETTINGS_ERROR.write() = Some(e.to_string());
+            }
         }
         spawn(auth::restore_session());
     });

@@ -11,7 +11,7 @@ mod launch;
 use library::Step;
 
 pub use job::format_duration;
-pub use launch::{JOBS, cancel_job, is_live, resume_job, retry_from, start_job};
+pub use launch::{JOBS, cancel_job, is_live, restart_from, resume_job, retry_from, start_job};
 
 pub const MODEL_DOWNLOAD_DETAIL: &str = "Downloading speech model (one-time, 574 MB)";
 pub const SIGN_IN_MESSAGE: &str = "Signed out of Recap — sign in again";

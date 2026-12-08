@@ -147,6 +147,7 @@ pub async fn start_job(
         {
             eprintln!("could not save the Panopto host: {e}");
         }
+        crate::protocol::set_library_root(settings.library_root.clone());
         *SETTINGS.write() = settings.clone();
     }
 
@@ -215,27 +216,42 @@ pub fn resume_job(id: &str) {
 
 /// Re-runs the lecture from `step`, discarding that step's and later steps' results.
 pub fn retry_from(id: &str, step: Step) {
-    if is_live(id) {
-        return;
-    }
     let id = id.to_string();
     dioxus::core::spawn_forever(async move {
-        let settings = SETTINGS.peek().clone();
-        let session = SESSION.peek().clone();
-        let Some((_, dir)) = find_existing(settings.library_root.clone(), id.clone()).await else {
-            return;
-        };
-        // A job may have started while the library was being scanned.
-        if is_live(&id) {
-            return;
-        }
-        let reset_dir = dir.clone();
-        match tokio::task::spawn_blocking(move || reset_from(&reset_dir, step)).await {
-            Ok(Ok(())) => launch(id, dir, settings, session),
-            Ok(Err(e)) => eprintln!("could not reset the lecture: {e}"),
-            Err(e) => eprintln!("could not reset the lecture: {e}"),
-        }
+        restart_from(&id, step).await;
     });
+}
+
+/// Like [`retry_from`] but resolves once the reset is done and the job launched. True when a
+/// job was launched.
+pub async fn restart_from(id: &str, step: Step) -> bool {
+    if is_live(id) {
+        return false;
+    }
+    let settings = SETTINGS.peek().clone();
+    let session = SESSION.peek().clone();
+    let Some((_, dir)) = find_existing(settings.library_root.clone(), id.to_string()).await else {
+        return false;
+    };
+    // A job may have started while the library was being scanned.
+    if is_live(id) {
+        return false;
+    }
+    let reset_dir = dir.clone();
+    match tokio::task::spawn_blocking(move || reset_from(&reset_dir, step)).await {
+        Ok(Ok(())) => {
+            launch(id.to_string(), dir, settings, session);
+            true
+        }
+        Ok(Err(e)) => {
+            eprintln!("could not reset the lecture: {e}");
+            false
+        }
+        Err(e) => {
+            eprintln!("could not reset the lecture: {e}");
+            false
+        }
+    }
 }
 
 #[cfg(test)]

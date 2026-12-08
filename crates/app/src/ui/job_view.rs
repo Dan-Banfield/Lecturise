@@ -75,6 +75,12 @@ fn apply_events(
     steps
 }
 
+/// True when the lecture has just become done while this screen was watching: the job was seen
+/// running, or a run that started after the screen opened finished.
+fn entered_done(all_done: bool, seen_live: bool, finished_this_view: bool) -> bool {
+    all_done && (seen_live || finished_this_view)
+}
+
 #[component]
 pub fn JobView(id: String) -> Element {
     // The saved metadata is read once per job run (off the UI thread); step states after that
@@ -134,9 +140,22 @@ pub fn JobView(id: String) -> Element {
             .into_iter()
             .all(|k| s.get(&k) == Some(&StepState::Done))
     });
+    // Only a finish seen from this screen opens the document; a lecture that was already done
+    // when the screen opened shows a button instead.
+    let started_at_mount = use_hook(|| JOBS.peek().get(&id).map(|h| h.started));
+    let mut seen_live = use_signal(|| false);
+    use_effect(use_reactive!(|live| {
+        if live {
+            seen_live.set(true);
+        }
+    }));
+    let current_run = JOBS.read().get(&id).map(|h| h.started);
+    let finished_this_view =
+        matches!(events.last(), Some(JobEvent::Finished)) && current_run != started_at_mount;
+    let auto_open = entered_done(all_done, seen_live(), finished_this_view);
     let route_id = id.clone();
-    use_effect(use_reactive!(|all_done| {
-        if all_done {
+    use_effect(use_reactive!(|auto_open| {
+        if auto_open {
             *ROUTE.write() = Route::Viewer(route_id.clone());
         }
     }));
@@ -165,6 +184,7 @@ pub fn JobView(id: String) -> Element {
         .as_ref()
         .is_some_and(|(_, m)| m == pipeline::SIGN_IN_MESSAGE);
 
+    let open_id = id.clone();
     let cancel_id = id.clone();
     let resume_id = id.clone();
     let retry_id = id.clone();
@@ -223,6 +243,17 @@ pub fn JobView(id: String) -> Element {
                     }
                 }
             }
+            if all_done && !live {
+                p { class: "muted", "Done" }
+                div { class: "actions",
+                    button {
+                        class: "primary",
+                        r#type: "button",
+                        onclick: move |_| *ROUTE.write() = Route::Viewer(open_id.clone()),
+                        "Done — open document"
+                    }
+                }
+            }
             if live {
                 div { class: "actions",
                     button {
@@ -253,6 +284,17 @@ pub fn JobView(id: String) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_open_only_on_a_transition_seen_by_this_screen() {
+        // Opened on an already-finished lecture: nothing was observed.
+        assert!(!entered_done(true, false, false));
+        // Job observed running, then done; or a newer run finished.
+        assert!(entered_done(true, true, false));
+        assert!(entered_done(true, false, true));
+        // Never while steps remain.
+        assert!(!entered_done(false, true, true));
+    }
 
     #[test]
     fn events_replay_over_saved_states() {
