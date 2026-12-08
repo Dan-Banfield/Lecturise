@@ -1,6 +1,6 @@
 //! Screens. Each lives in its own file so later tasks extend it in place.
 
-mod job;
+mod job_view;
 mod library_view;
 mod new_lecture;
 mod settings_view;
@@ -66,7 +66,7 @@ pub fn App() -> Element {
                 match ROUTE() {
                     Route::Library => rsx! { library_view::LibraryView {} },
                     Route::NewLecture => rsx! { new_lecture::NewLectureView {} },
-                    Route::Job(id) => rsx! { job::JobView { id } },
+                    Route::Job(id) => rsx! { job_view::JobView { key: "{id}", id } },
                     Route::Viewer(id) => rsx! { viewer::ViewerView { id } },
                     Route::Settings => rsx! { settings_view::SettingsView {} },
                 }

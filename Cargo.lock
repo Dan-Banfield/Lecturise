@@ -2537,16 +2537,23 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 name = "lecturise"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "chrono",
  "cookie",
  "dioxus",
  "dirs",
  "library",
+ "lmd",
  "panopto",
  "serde",
+ "serde_json",
+ "summarise",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "toml 0.9.12+spec-1.1.0",
+ "transcribe",
 ]
 
 [[package]]

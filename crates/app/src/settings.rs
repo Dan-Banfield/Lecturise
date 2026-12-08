@@ -91,7 +91,6 @@ impl Settings {
     }
 
     /// Background level for a course: its override, else the default.
-    #[allow(dead_code)] // used by the generation flow in a later task
     pub fn background_for(&self, course: &str) -> &str {
         self.background_per_course
             .get(course)

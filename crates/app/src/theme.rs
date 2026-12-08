@@ -124,6 +124,28 @@ button.primary:hover { background: var(--accent-hover); }
 .ok { color: var(--ok); }
 .err { color: var(--err); }
 
+button.secondary {
+  font: inherit; cursor: pointer; border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px var(--s3); background: var(--surface); color: var(--text);
+}
+button.secondary:hover { background: var(--hover); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.stepper { list-style: none; margin: var(--s3) 0; padding: 0; display: flex; flex-direction: column; gap: var(--s2); }
+.step { display: flex; gap: 12px; align-items: flex-start; color: var(--muted); }
+.step-icon {
+  flex: none; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--border);
+  display: grid; place-items: center; font-size: 13px; background: var(--surface);
+}
+.step-body { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; padding-top: 2px; }
+.step-name { font-weight: 550; }
+.step.running, .step.done { color: var(--text); }
+.step.running .step-icon { border-color: var(--accent); color: var(--accent); }
+.step.done .step-icon { color: var(--ok); border-color: var(--ok); }
+.step.failed { color: var(--text); }
+.step.failed .step-icon { color: var(--err); border-color: var(--err); }
+progress { width: 100%; height: 8px; accent-color: var(--accent); }
+
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: 0; border-color: var(--accent); }

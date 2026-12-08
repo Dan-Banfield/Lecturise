@@ -4,8 +4,6 @@ use dioxus::prelude::*;
 
 use crate::settings::Settings;
 
-/// Job and Viewer are navigated to by later tasks.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Route {
     Library,

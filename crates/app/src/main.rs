@@ -1,5 +1,6 @@
 mod auth;
 mod deps;
+mod pipeline;
 mod settings;
 mod state;
 mod theme;
