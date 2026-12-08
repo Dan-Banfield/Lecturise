@@ -12,3 +12,6 @@ pulldown-cmark = "0.13"
 toml = "0.9"
 pulldown-latex = "0.8"
 insta = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "form"] }
+tokio = { version = "1", features = ["macros", "rt", "net", "io-util"] }
+url = "2"
