@@ -111,7 +111,7 @@ th, td { border-bottom: 1px solid var(--line); padding: .45em .7em; text-align: 
 hr { border: 0; border-top: 1px solid var(--line); margin: 2rem 0; }
 img { max-width: 100%; }
 math { font-family: "Latin Modern Math", "STIX Two Math", "Cambria Math", "Noto Sans Math", math, serif; }
-math[display="block"] { display: block; margin: 1.1em 0; overflow-x: auto; overflow-y: hidden; }
+math[display="block"] { display: block math; margin: 1.1em 0; overflow-x: auto; overflow-y: hidden; }
 
 /* Widgets */
 .w, .w-error, .end-card {
@@ -261,3 +261,33 @@ figure.diagram pre { text-align: left; }
 .cal-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 99px; transition: width .3s; }
 .cal-row .n { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::DOC_CSS;
+
+    #[test]
+    fn braces_balance_and_hidden_rule_is_top_level() {
+        let mut depth = 0i32;
+        let mut hidden_depth = None;
+        for (i, c) in DOC_CSS.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            assert!(depth >= 0, "unbalanced closing brace at byte {i}");
+            if hidden_depth.is_none() && DOC_CSS[i..].starts_with("[hidden]") {
+                hidden_depth = Some(depth);
+            }
+        }
+        assert_eq!(depth, 0, "unbalanced braces");
+        assert_eq!(hidden_depth, Some(0), "[hidden] rule missing or nested");
+    }
+
+    #[test]
+    fn block_math_keeps_native_display() {
+        assert!(DOC_CSS.contains("display: block math;"));
+        assert!(!DOC_CSS.contains("math[display=\"block\"] { display: block;"));
+    }
+}

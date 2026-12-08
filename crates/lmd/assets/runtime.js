@@ -156,7 +156,7 @@
       }
       if (tok.t === "id") {
         if (isOp("(")) {
-          const fn = FUNCS[tok.v];
+          const fn = Object.hasOwn(FUNCS, tok.v) ? FUNCS[tok.v] : undefined;
           if (!fn) throw new Error("unknown function " + tok.v);
           i++;
           const args = [];

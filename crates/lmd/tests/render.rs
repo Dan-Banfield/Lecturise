@@ -126,3 +126,16 @@ fn csp_and_theme_options() {
     let dark = render_html(&doc, &RenderOptions { dark: Some(true), lecture_id: "x".into() });
     assert!(dark.contains("data-theme=\"dark\""));
 }
+
+#[test]
+fn javascript_links_are_neutralised() {
+    let html = render("[x](javascript:alert(1))");
+    assert!(html.contains("href=\"#\""));
+    assert!(!body_markup(&html).contains("javascript:"));
+}
+
+#[test]
+fn html_inside_math_text_is_escaped() {
+    let html = render("$\\text{<img src=x onerror=alert(1)>}$");
+    assert!(!body_markup(&html).contains("<img"), "{}", body_markup(&html));
+}
