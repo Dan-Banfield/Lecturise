@@ -29,8 +29,13 @@ fn main() {
         .with_title("Lecturise")
         .with_theme(Some(theme::window_theme(mode)))
         .with_inner_size(LogicalSize::new(1200.0, 800.0));
+    // Dioxus defaults to setting `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `GDK_BACKEND=x11` on
+    // Wayland, which forces WebKitGTK into pure CPU software rendering (`Policy: never`).
+    // Keep DMA-BUF enabled for GPU-accelerated rendering; users on drivers that need the
+    // workaround can still set `WEBKIT_DISABLE_DMABUF_RENDERER=1` in the environment.
     let cfg = Config::new()
         .with_menu(None)
+        .with_disable_dma_buf_on_wayland(false)
         .with_asynchronous_custom_protocol("lecturise", protocol::handler)
         .with_window(window)
         .with_custom_head(format!(
