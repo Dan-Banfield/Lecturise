@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 use panopto::parse_lecture_url;
 
-use crate::pipeline::start_job;
+use crate::pipeline::{model_spec, start_job};
 use crate::state::{ROUTE, Route, SESSION, SETTINGS};
 
 #[component]
@@ -14,6 +14,7 @@ pub fn NewLectureView() -> Element {
     let invalid = !text.trim().is_empty() && parse_lecture_url(&text).is_err();
     let valid = !text.trim().is_empty() && !invalid;
     let signed_in = SESSION.read().is_some();
+    let model_mb = model_spec(&SETTINGS.read().whisper_model).size_bytes / 1_000_000;
 
     let start = move |_| {
         if busy() {
@@ -24,14 +25,20 @@ pub fn NewLectureView() -> Element {
         };
         error.set(None);
         busy.set(true);
+        let link = url.peek().clone();
         spawn(async move {
-            let result = start_job(&url.peek(), SETTINGS.peek().clone(), session).await;
+            // The start runs outside this screen's scope, so leaving mid-start cannot drop a
+            // half-created lecture; only the UI updates below go with the screen.
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            dioxus::core::spawn_forever(async move {
+                let _ = tx.send(start_job(&link, SETTINGS.peek().clone(), session).await);
+            });
+            let result = rx.await;
             busy.set(false);
             match result {
-                Ok(id) => *ROUTE.write() = Route::Job(id),
-                Err(e) => {
-                    error.set(Some(e.to_string()));
-                }
+                Ok(Ok(id)) => *ROUTE.write() = Route::Job(id),
+                Ok(Err(e)) => error.set(Some(e.to_string())),
+                Err(_) => error.set(Some("Could not start the lecture.".into())),
             }
         });
     };
@@ -72,7 +79,7 @@ pub fn NewLectureView() -> Element {
                     small { class: "err", role: "alert", "{msg}" }
                 }
                 small { class: "muted",
-                    "The first lecture downloads a one-time speech model (574 MB). Transcription runs on this computer."
+                    "The first lecture downloads a one-time speech model ({model_mb} MB). Transcription runs on this computer."
                 }
             }
         }

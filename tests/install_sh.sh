@@ -158,12 +158,12 @@ test_core_and_vulkan_packages_including_fedora_ffmpeg_guard() {
 
 test_rustc_version_comparison() {
     local d="${TEST_TMP}/rustc_ver"
-    make_stub "${d}" "rustc_old" 'echo "rustc 1.84.1 (e71f9a9a9 2025-01-27)"'
-    make_stub "${d}" "rustc_min" 'echo "rustc 1.85.0 (4d91de4e4 2025-02-17)"'
+    make_stub "${d}" "rustc_old" 'echo "rustc 1.90.0 (1159e78c4 2025-09-14)"'
+    make_stub "${d}" "rustc_min" 'echo "rustc 1.91.0 (f8297e351 2025-10-28)"'
     make_stub "${d}" "rustc_new" 'echo "rustc 1.100.0 (0ef1bc386 2026-11-09)"'
 
     if rustc_meets_minimum "${d}/rustc_old"; then
-        echo "expected 1.84.1 to fail minimum check" >&2
+        echo "expected 1.90.0 to fail minimum check" >&2
         return 1
     fi
     rustc_meets_minimum "${d}/rustc_min"
@@ -175,8 +175,8 @@ test_ensure_rust_prepends_cargo_bin_over_stale_system_rustc() {
     local fake_home="${TEST_TMP}/fake_home"
     make_stub "${fake_sys}" "rustc" 'echo "rustc 1.80.0 (051478957 2024-07-21)"'
     make_stub "${fake_sys}" "curl" 'echo "should not call curl" >&2; exit 99'
-    make_stub "${fake_home}/.cargo/bin" "rustc" 'echo "rustc 1.90.0 (abc123456 2025-09-01)"'
-    make_stub "${fake_home}/.cargo/bin" "cargo" 'echo "cargo 1.90.0"'
+    make_stub "${fake_home}/.cargo/bin" "rustc" 'echo "rustc 1.92.0 (abc123456 2025-12-11)"'
+    make_stub "${fake_home}/.cargo/bin" "cargo" 'echo "cargo 1.92.0"'
 
     HOME="${fake_home}"
     unset CARGO_HOME || true
@@ -193,7 +193,7 @@ test_ensure_rust_respects_cargo_home_and_checks_stable_under_nightly() {
     make_stub "${custom_cargo}/bin" "rustc" "
 if [[ \"\${RUSTUP_TOOLCHAIN:-}\" == 'stable' ]]; then
     if [[ -f '${state_file}' ]]; then
-        echo 'rustc 1.90.0 (abc123456 2025-09-01)'
+        echo 'rustc 1.92.0 (abc123456 2025-12-11)'
     else
         echo 'rustc 1.80.0 (051478957 2024-07-21)'
     fi
@@ -201,7 +201,7 @@ else
     echo 'rustc 1.95.0-nightly (deadbeef0 2026-01-01)'
 fi
 "
-    make_stub "${custom_cargo}/bin" "cargo" 'echo "cargo 1.90.0"'
+    make_stub "${custom_cargo}/bin" "cargo" 'echo "cargo 1.92.0"'
     make_stub "${custom_cargo}/bin" "rustup" "
 if [[ \"\$1\" == 'toolchain' && \"\$2\" == 'install' && \"\$3\" == 'stable' ]]; then
     touch '${state_file}'
@@ -212,7 +212,7 @@ exit 0
     CARGO_HOME="${custom_cargo}"
     PATH="/usr/bin:/bin"
     ensure_rust
-    [[ -f "${state_file}" ]] || { echo "expected rustup toolchain install stable to run when stable < 1.85 even if nightly active" >&2; return 1; }
+    [[ -f "${state_file}" ]] || { echo "expected rustup toolchain install stable to run when stable < 1.91 even if nightly active" >&2; return 1; }
     assert_eq "$(command -v rustc)" "${custom_cargo}/bin/rustc" "prepends CARGO_HOME/bin"
 }
 
@@ -225,8 +225,8 @@ test_ensure_rust_prepends_cargo_bin_after_distro_rustup_update() {
     make_stub "${fake_sys}" "rustup" "
 if [[ \"\$1\" == 'toolchain' && \"\$2\" == 'install' ]]; then
     mkdir -p '${custom_cargo}/bin'
-    printf '#!/usr/bin/env bash\necho \"rustc 1.90.0 (abc123456 2025-09-01)\"\n' > '${custom_cargo}/bin/rustc'
-    printf '#!/usr/bin/env bash\necho \"cargo 1.90.0\"\n' > '${custom_cargo}/bin/cargo'
+    printf '#!/usr/bin/env bash\necho \"rustc 1.92.0 (abc123456 2025-12-11)\"\n' > '${custom_cargo}/bin/rustc'
+    printf '#!/usr/bin/env bash\necho \"cargo 1.92.0\"\n' > '${custom_cargo}/bin/cargo'
     chmod +x '${custom_cargo}/bin/rustc' '${custom_cargo}/bin/cargo'
 fi
 exit 0

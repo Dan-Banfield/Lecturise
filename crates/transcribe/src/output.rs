@@ -4,14 +4,10 @@ use library::{Segment, TRANSCRIPT_JSON, TRANSCRIPT_TXT, write_atomic};
 
 use crate::TranscribeError;
 
+/// `[mm:ss]`, with minutes running past 59 so every marker matches the outline's `mm:ss` times.
 fn marker(ms: i64) -> String {
     let total = ms.max(0) / 1000;
-    let (h, m, s) = (total / 3600, total / 60 % 60, total % 60);
-    if h > 0 {
-        format!("[{h}:{m:02}:{s:02}]")
-    } else {
-        format!("[{m:02}:{s:02}]")
-    }
+    format!("[{:02}:{:02}]", total / 60, total % 60)
 }
 
 /// Paragraph per minute; the first segment of each new minute gets a time marker.
@@ -67,7 +63,7 @@ mod tests {
     fn txt_minute_markers() {
         let segs = [seg(0, "a"), seg(30, "b"), seg(61, "c"), seg(3725, "d")];
         let txt = to_txt(&segs);
-        assert_eq!(txt, "[00:00] a b\n\n[01:01] c\n\n[1:02:05] d\n");
+        assert_eq!(txt, "[00:00] a b\n\n[01:01] c\n\n[62:05] d\n");
     }
 
     #[test]

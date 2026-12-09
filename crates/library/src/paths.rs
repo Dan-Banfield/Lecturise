@@ -2,6 +2,8 @@ use chrono::NaiveDate;
 use std::path::{Path, PathBuf};
 
 const MAX_LEN: usize = 80;
+/// Byte cap, well under Linux's 255-byte NAME_MAX even with wide characters and a " (n)" suffix.
+const MAX_BYTES: usize = 200;
 
 /// Make `s` safe to use as a single path component.
 pub fn sanitize_component(s: &str) -> String {
@@ -16,7 +18,13 @@ pub fn sanitize_component(s: &str) -> String {
         })
         .collect();
     let collapsed = replaced.split_whitespace().collect::<Vec<_>>().join(" ");
-    let truncated: String = collapsed.chars().take(MAX_LEN).collect();
+    let mut truncated = String::new();
+    for c in collapsed.chars().take(MAX_LEN) {
+        if truncated.len() + c.len_utf8() > MAX_BYTES {
+            break;
+        }
+        truncated.push(c);
+    }
     let trimmed = truncated.trim_matches(|c| c == '.' || c == ' ');
     if trimmed.is_empty() {
         "Untitled".to_string()
@@ -47,6 +55,8 @@ mod tests {
     fn sanitize_truncates_on_char_boundary() {
         let out = sanitize_component(&"é".repeat(200));
         assert_eq!(out.chars().count(), 80);
+        let wide = sanitize_component(&"𝔸".repeat(100));
+        assert!(wide.len() <= MAX_BYTES && wide.chars().all(|c| c == '𝔸'), "{}", wide.len());
     }
 
     #[test]

@@ -4765,6 +4765,7 @@ version = "0.1.0"
 dependencies = [
  "library",
  "lmd",
+ "pulldown-cmark",
  "serde",
  "serde_json",
  "tempfile",

@@ -1,5 +1,6 @@
 use library::Segment;
 use lmd::Issue;
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
 use crate::prompts::writer_system;
 use crate::{ClaudeRequest, CoverageIssue, GenContext, Outline, Runner, SummariseError};
@@ -66,7 +67,26 @@ pub(crate) fn validate_fragment(fragment: &str) -> Vec<Issue> {
         .collect()
 }
 
-/// Issues for a fragment: LMD validation, non-empty, and (for sections) a leading `## ` heading.
+/// True when the fragment leaves a block open (an unclosed code fence, say) that would swallow the
+/// next part of the assembled document. Checked by appending a heading, as the next section adds,
+/// and seeing whether it still parses as a heading.
+fn leaves_block_open(fragment: &str) -> bool {
+    const SENTINEL: &str = "lecturise-fragment-end";
+    let src = format!("{fragment}\n\n## {SENTINEL}\n");
+    let mut in_heading = false;
+    for event in Parser::new(&src) {
+        match event {
+            Event::Start(Tag::Heading { .. }) => in_heading = true,
+            Event::End(TagEnd::Heading(_)) => in_heading = false,
+            Event::Text(t) if in_heading && t.as_ref() == SENTINEL => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Issues for a fragment: LMD validation, non-empty, no unclosed fence, and (for sections) a
+/// leading `## ` heading.
 pub(crate) fn check_fragment(fragment: &str, needs_heading: bool) -> Vec<Issue> {
     if fragment.trim().is_empty() {
         return vec![Issue { line: 1, message: "the fragment is empty".into() }];
@@ -79,6 +99,12 @@ pub(crate) fn check_fragment(fragment: &str, needs_heading: bool) -> Vec<Issue> 
         });
     }
     issues.extend(validate_fragment(fragment));
+    if leaves_block_open(fragment) {
+        issues.push(Issue {
+            line: fragment.lines().count().max(1),
+            message: "the fragment ends inside an unclosed code fence; close every ``` fence".into(),
+        });
+    }
     issues
 }
 
@@ -310,6 +336,16 @@ mod tests {
             section(&r, &ctx(), &outline_of(1), 0, &[]).await,
             Err(SummariseError::InvalidLmd(_))
         ));
+    }
+
+    #[test]
+    fn fragment_ending_inside_a_fence_is_rejected() {
+        let open_widget = format!("## Part 0 [0:00]\n\nText.\n\n```widget:quiz\n{MCQ}\n");
+        let open_code = "## Part 0 [0:00]\n\n```python\nx = 1\n";
+        for f in [open_widget.as_str(), open_code] {
+            assert!(check_fragment(f, true).iter().any(|i| i.message.contains("unclosed")), "{f}");
+        }
+        assert!(check_fragment(&section_lmd(0), true).is_empty());
     }
 
     #[test]

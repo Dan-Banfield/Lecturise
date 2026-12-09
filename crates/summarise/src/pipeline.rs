@@ -80,8 +80,8 @@ pub(crate) fn pretest_block(pretest: &[lmd::Mcq]) -> String {
 }
 
 fn toml_string(s: &str) -> String {
-    // A JSON string literal is also a valid TOML basic string.
-    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
+    // A JSON string literal is also a valid TOML basic string, except that TOML forbids a raw DEL.
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into()).replace('\u{7f}', "\\u007F")
 }
 
 /// Front matter, pretest, introduction and primers, the sections in order, then the closing.
@@ -221,8 +221,8 @@ fn findings_by_section(report: &Coverage, sections: usize) -> BTreeMap<usize, Ve
     map
 }
 
-/// Rewrites one section with the findings. If the rewrite is not valid LMD the earlier
-/// (valid) version is kept, since findings are advice and not a reason to fail the run.
+/// Rewrites one section with the findings. If the rewrite fails for any reason but a cancel, the
+/// earlier (valid) version is kept, since findings are advice and not a reason to fail the run.
 #[allow(clippy::too_many_arguments)]
 async fn regenerate<R: Runner>(
     r: &R,
@@ -234,14 +234,12 @@ async fn regenerate<R: Runner>(
     sections: &mut [String],
     cancel: &CancellationToken,
 ) -> Result<(), SummariseError> {
-    let name = section_file(index);
-    store.remove(&name)?;
     let text = match guard(cancel, section(r, ctx, outline, index, findings)).await {
         Ok(text) => text,
-        Err(SummariseError::InvalidLmd(_)) => sections[index].clone(),
-        Err(e) => return Err(e),
+        Err(SummariseError::Cancelled) => return Err(SummariseError::Cancelled),
+        Err(_) => return Ok(()),
     };
-    store.write(&name, &text)?;
+    store.write(&section_file(index), &text)?;
     sections[index] = text;
     Ok(())
 }
@@ -315,7 +313,7 @@ mod tests {
         let mut o: Outline = serde_json::from_str(&outline_json(1)).unwrap();
         o.pretest.clear();
         let mut c = ctx();
-        c.title = "Line\nbreak \\ \"quoted\"".into();
+        c.title = "Line\nbreak \\ \"quoted\" \u{7f}".into();
         let doc = assemble(&c, &o, PRIMERS_LMD, &[section_lmd(0)], CLOSING_LMD);
         assert!(!doc.contains("widget:pretest"));
         assert_eq!(lmd::validate(&doc), vec![]);
@@ -434,6 +432,37 @@ mod tests {
         let doc = generate(&r, &ctx(), &GenStore::new(dir.path()), |_| {}, CancellationToken::new()).await.unwrap();
         assert_eq!(lmd::validate(&doc), vec![]);
         assert!(doc.contains("Text 1."));
+    }
+
+    /// The router, except that every rewrite of section 2 after the first fails with a model error.
+    struct FailingRewrite {
+        inner: FakeRunner,
+        writes: Mutex<usize>,
+    }
+
+    impl Runner for FailingRewrite {
+        async fn run(&self, req: ClaudeRequest) -> Result<String, SummariseError> {
+            let fail = req.stdin.contains("write section 2 of 2") && {
+                let mut n = self.writes.lock().unwrap();
+                *n += 1;
+                *n > 1
+            };
+            if fail {
+                return Err(SummariseError::Claude("rate limited".into()));
+            }
+            self.inner.run(req).await
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_regeneration_keeps_the_earlier_section() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = GenStore::new(dir.path());
+        let inner = router(r#"{"missed":[{"section":1,"detail":"x"}],"unsupported":[]}"#, 2);
+        let r = FailingRewrite { inner, writes: Mutex::new(0) };
+        let doc = generate(&r, &ctx(), &store, |_| {}, CancellationToken::new()).await.unwrap();
+        assert!(doc.contains("Text 1."));
+        assert!(store.read("section-01.lmd").unwrap().is_some_and(|t| t.contains("Text 1.")));
     }
 
     #[tokio::test]

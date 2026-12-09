@@ -11,6 +11,7 @@ mod throttle;
 
 use library::Step;
 
+pub use deps::model_spec;
 pub use job::format_duration;
 pub use launch::{
     JOBS, cancel_job, is_live, restart_from, resume_job, retry_from, start_job, try_again,

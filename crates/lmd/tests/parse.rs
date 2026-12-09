@@ -72,6 +72,16 @@ fn duplicate_flashcard_ids() {
 }
 
 #[test]
+fn slider_needs_positive_step_and_increasing_plot_range() {
+    let zero_step = r#"{"vars":[{"name":"p","min":0,"max":1,"step":0,"value":0.5}],"expr":"p","label":"l"}"#;
+    let flat_plot = r#"{"vars":[{"name":"p","min":0,"max":1,"step":0.1,"value":0.5}],"expr":"p","label":"l","plot":{"x":"p","from":2,"to":2}}"#;
+    for (json, needle) in [(zero_step, "step must be greater than 0"), (flat_plot, "plot from must be less than to")] {
+        let issues = validate(&with_widget("slider", json));
+        assert!(issues.iter().any(|i| i.message.contains(needle)), "{issues:?}");
+    }
+}
+
+#[test]
 fn missing_front_matter_is_fatal() {
     assert!(matches!(parse("# Just markdown\n"), Err(LmdError::MissingFrontMatter)));
     assert!(!validate("# Just markdown\n").is_empty());

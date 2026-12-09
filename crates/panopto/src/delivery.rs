@@ -1,5 +1,5 @@
 use crate::PanoptoError;
-use chrono::{DateTime, NaiveDate};
+use chrono::{DateTime, Local, NaiveDate};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -79,10 +79,10 @@ fn parse_date(s: &str) -> Option<NaiveDate> {
             .find(|(_, c)| *c == '+' || *c == '-')
             .map_or(ms.len(), |(i, _)| i);
         let ms: i64 = ms[..end].parse().ok()?;
-        return Some(DateTime::from_timestamp_millis(ms)?.date_naive());
+        return Some(DateTime::from_timestamp_millis(ms)?.with_timezone(&Local).date_naive());
     }
     DateTime::parse_from_rfc3339(s)
-        .map(|d| d.date_naive())
+        .map(|d| d.with_timezone(&Local).date_naive())
         .ok()
         .or_else(|| s.get(..10).and_then(|d| d.parse().ok()))
 }
@@ -93,7 +93,7 @@ fn start_date(v: &serde_json::Value) -> Option<NaiveDate> {
         serde_json::Value::String(s) => parse_date(s),
         serde_json::Value::Number(n) => {
             let unix = n.as_f64()? - SECS_1601_TO_1970;
-            Some(DateTime::from_timestamp(unix as i64, 0)?.date_naive())
+            Some(DateTime::from_timestamp(unix as i64, 0)?.with_timezone(&Local).date_naive())
         }
         _ => None,
     }

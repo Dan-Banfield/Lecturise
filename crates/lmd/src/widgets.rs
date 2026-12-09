@@ -184,7 +184,13 @@ impl Widget {
                 questions.iter().try_for_each(check_mcq)
             }
             Widget::Quiz(q) => check_mcq(q),
-            Widget::Slider(s) => s.vars.iter().try_for_each(check_var),
+            Widget::Slider(s) => {
+                s.vars.iter().try_for_each(check_var)?;
+                match &s.plot {
+                    Some(p) if p.from >= p.to => Err("plot from must be less than to".into()),
+                    _ => Ok(()),
+                }
+            }
             Widget::Flashcards(f) => check_cards(&f.cards),
             Widget::Sandbox(s) if !(100..=1200).contains(&s.height) => {
                 Err(format!("sandbox height {} outside 100..=1200", s.height))
@@ -217,6 +223,9 @@ fn check_mcq(q: &Mcq) -> Result<(), String> {
 fn check_var(v: &SliderVar) -> Result<(), String> {
     if v.min >= v.max {
         return Err(format!("slider variable \"{}\": min must be less than max", v.name));
+    }
+    if v.step <= 0.0 {
+        return Err(format!("slider variable \"{}\": step must be greater than 0", v.name));
     }
     if !(v.min..=v.max).contains(&v.value) {
         return Err(format!("slider variable \"{}\": value outside min..=max", v.name));

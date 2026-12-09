@@ -171,12 +171,15 @@ async fn run_ffmpeg(
 
     let stderr_task = tokio::spawn(async move {
         let mut tail: VecDeque<String> = VecDeque::new();
-        let mut lines = BufReader::new(stderr).lines();
-        while let Ok(Some(l)) = lines.next_line().await {
+        // Raw lines, so one non-UTF-8 line (Latin-1 metadata, say) cannot end the capture early.
+        let mut reader = BufReader::new(stderr);
+        let mut buf = Vec::new();
+        while reader.read_until(b'\n', &mut buf).await.is_ok_and(|n| n > 0) {
             if tail.len() == STDERR_KEEP {
                 tail.pop_front();
             }
-            tail.push_back(l);
+            tail.push_back(String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_string());
+            buf.clear();
         }
         Vec::from(tail).join("\n")
     });

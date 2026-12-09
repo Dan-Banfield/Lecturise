@@ -122,7 +122,7 @@ fn models_dir() -> PathBuf {
 }
 
 /// Unknown names fall back to the default, small.en.
-fn model_spec(name: &str) -> &'static ModelSpec {
+pub fn model_spec(name: &str) -> &'static ModelSpec {
     match name {
         MODEL_TINY => &TINY,
         MODEL_TURBO => &LARGE_V3_TURBO_Q5,

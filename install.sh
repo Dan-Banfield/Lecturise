@@ -8,7 +8,7 @@ set -euo pipefail
 #   curl -fsSL https://raw.githubusercontent.com/Dan-Banfield/Lecturise/main/install.sh | bash -s -- --uninstall
 
 MIN_RUST_MAJOR=1
-MIN_RUST_MINOR=85
+MIN_RUST_MINOR=91
 
 MODE="install"
 CPU_ONLY=0
@@ -311,7 +311,6 @@ ensure_rust() {
     if command -v rustup >/dev/null 2>&1; then
         info "Updating Rust stable toolchain via rustup (Lecturise requires Rust ${MIN_RUST_MAJOR}.${MIN_RUST_MINOR}+)..."
         rustup toolchain install stable --profile minimal < /dev/null
-        rustup default stable < /dev/null
     else
         info "Installing Rust stable toolchain via rustup..."
         curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \

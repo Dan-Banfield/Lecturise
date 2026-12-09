@@ -142,6 +142,9 @@ impl Settings {
     /// Expands `~` in paths so the in-memory settings match what is saved and loaded.
     pub fn normalize(&mut self) {
         self.library_root = expand_tilde(&self.library_root);
+        for bin in [&mut self.claude_bin, &mut self.gemini_bin, &mut self.agy_bin] {
+            *bin = expand_tilde(bin);
+        }
     }
 
     pub fn path() -> Result<PathBuf, SettingsError> {
@@ -290,10 +293,13 @@ mod tests {
     fn normalize_expands_in_memory_settings() {
         let mut s = Settings {
             library_root: "~/Mem".into(),
+            claude_bin: "~/.local/bin/claude".into(),
             ..Settings::default()
         };
         s.normalize();
         assert_eq!(s.library_root, dirs::home_dir().unwrap().join("Mem"));
+        assert_eq!(s.claude_bin, dirs::home_dir().unwrap().join(".local/bin/claude"));
+        assert_eq!(s.gemini_bin, Path::new("gemini"));
     }
 
     #[test]

@@ -71,7 +71,7 @@ cargo run --release -p lecturise
 3. **New lecture.** Paste the lecture's Viewer URL and start.
 4. **Watch the progress.** The steps are Download audio, Transcribe speech, Plan the document (outline), Write sections, Check coverage and Build the page. When it finishes, the document opens in the viewer.
 
-The first transcription downloads the Whisper model (about 574 MB for the default). This happens once and is stored in `~/.local/share/lecturise/models`. After that, transcription runs offline on your machine. As a rough guide, a 1 hour lecture takes about 12 to 25 minutes to transcribe on 8 CPU cores; writing the document with Claude takes additional time.
+The first transcription downloads the Whisper model (about 190 MB for the default). This happens once and is stored in `~/.local/share/lecturise/models`. After that, transcription runs offline on your machine. As a rough guide, a 1 hour lecture takes about 12 to 25 minutes to transcribe on 8 CPU cores; writing the document with Claude takes additional time.
 
 ## Where files live
 
