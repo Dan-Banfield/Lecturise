@@ -11,7 +11,29 @@ A generated document contains:
 
 The design leans on learning science: retrieval practice, confidence calibration, worked examples and spaced review.
 
-## Requirements (Arch Linux)
+## Install (Linux)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Dan-Banfield/Lecturise/main/install.sh | bash
+```
+
+The installer detects your package manager (`pacman`, `apt`, `dnf`, or `zypper`), installs the required system libraries and `ffmpeg`, installs or updates stable Rust via `rustup` if needed, builds Lecturise in a temporary directory, and installs `/usr/local/bin/lecturise` along with a desktop launcher entry and icon.
+
+To skip Vulkan GPU transcription and build CPU-only instead:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Dan-Banfield/Lecturise/main/install.sh | bash -s -- --cpu
+```
+
+To uninstall Lecturise (your `~/Lectures` folder and settings are kept):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Dan-Banfield/Lecturise/main/install.sh | bash -s -- --uninstall
+```
+
+To generate study documents, you also need one supported LLM CLI installed and signed in: `claude` (Claude Code), `gemini` (Gemini CLI), or `agy` (Antigravity CLI).
+
+## Manual build (Arch Linux)
 
 ```
 sudo pacman -S webkit2gtk-4.1 gtk3 xdotool ffmpeg cmake clang vulkan-headers vulkan-icd-loader shaderc
