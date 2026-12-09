@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_HOST: &str = "https://newcastle.cloud.panopto.eu";
 pub const DEFAULT_BACKGROUND: &str =
     "Second-year Computer Science undergraduate (Newcastle University)";
-pub const MODEL_DEFAULT: &str = "large-v3-turbo-q5_0";
+pub const MODEL_DEFAULT: &str = "small.en-q5_1";
+pub const MODEL_TURBO: &str = "large-v3-turbo-q5_0";
 pub const MODEL_TINY: &str = "tiny";
 
 #[derive(Debug, thiserror::Error)]
@@ -31,7 +32,7 @@ pub struct Settings {
     pub language: Option<String>,
     pub doc_language_english: bool,
     pub keep_audio: bool,
-    /// `"large-v3-turbo-q5_0"` (default) or `"tiny"`.
+    /// `"small.en-q5_1"` (default), `"large-v3-turbo-q5_0"` or `"tiny"`.
     pub whisper_model: String,
     pub background_default: String,
     pub background_per_course: BTreeMap<String, String>,
@@ -129,7 +130,7 @@ mod tests {
             s.background_default,
             "Second-year Computer Science undergraduate (Newcastle University)"
         );
-        assert_eq!(s.whisper_model, "large-v3-turbo-q5_0");
+        assert_eq!(s.whisper_model, "small.en-q5_1");
         assert!(s.library_root.ends_with("Lectures"));
     }
 
@@ -184,7 +185,10 @@ mod tests {
             ..Settings::default()
         };
         s.save_to(&p).unwrap();
-        assert_eq!(Settings::load_from(&p).unwrap().library_root, home.join("Saved"));
+        assert_eq!(
+            Settings::load_from(&p).unwrap().library_root,
+            home.join("Saved")
+        );
         assert_eq!(expand_tilde(Path::new("/a/~b")), Path::new("/a/~b"));
     }
 

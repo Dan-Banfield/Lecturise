@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use dioxus::prelude::*;
 
-use crate::settings::{MODEL_DEFAULT, MODEL_TINY, Settings};
+use crate::settings::{MODEL_DEFAULT, MODEL_TINY, MODEL_TURBO, Settings};
 use crate::state::{SETTINGS, SETTINGS_ERROR};
 
 /// `Course=Level` per line, as edited in the textarea.
@@ -89,10 +89,13 @@ pub fn SettingsView() -> Element {
                         value: "{s.whisper_model}",
                         onchange: move |e| draft.write().whisper_model = e.value(),
                         option { value: MODEL_DEFAULT, selected: s.whisper_model == MODEL_DEFAULT,
-                            "Large v3 turbo (accurate, recommended)"
+                            "Small English (fast, recommended)"
+                        }
+                        option { value: MODEL_TURBO, selected: s.whisper_model == MODEL_TURBO,
+                            "Large v3 turbo (most accurate, much slower)"
                         }
                         option { value: MODEL_TINY, selected: s.whisper_model == MODEL_TINY,
-                            "Tiny (fast, rough)"
+                            "Tiny (fastest, rough)"
                         }
                     }
                 }
@@ -103,6 +106,7 @@ pub fn SettingsView() -> Element {
                         value: "{s.language.clone().unwrap_or_default()}",
                         oninput: move |e| draft.write().language = non_empty(&e.value()),
                     }
+                    small { "English-only models (Small English) always transcribe English." }
                 }
                 label { class: "check",
                     input {
