@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Lecturise
+Comment=Turn Panopto/Recap lectures into interactive study documents
+Exec=/usr/local/bin/lecturise
+Icon=lecturise
+Terminal=false
+Categories=Education;
+StartupWMClass=lecturise
