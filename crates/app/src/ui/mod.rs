@@ -47,7 +47,7 @@ pub fn App() -> Element {
             .set_theme(Some(crate::theme::window_theme(mode)));
     });
     let deps = use_resource(|| async {
-        let settings = SETTINGS.peek().clone();
+        let settings = SETTINGS.read().clone();
         tokio::task::spawn_blocking(move || check_deps(&settings))
             .await
             .unwrap_or_default()

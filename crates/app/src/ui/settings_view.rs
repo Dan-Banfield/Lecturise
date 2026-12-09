@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use dioxus::prelude::*;
 
-use crate::settings::{MODEL_DEFAULT, MODEL_TINY, MODEL_TURBO, Settings, ThemeMode};
+use crate::settings::{LlmProvider, MODEL_DEFAULT, MODEL_TINY, MODEL_TURBO, Settings, ThemeMode};
 use crate::state::{SETTINGS, SETTINGS_ERROR};
 
 /// `Course=Level` per line, as edited in the textarea.
@@ -150,21 +150,83 @@ pub fn SettingsView() -> Element {
                     small { class: "muted", "One per line, as Course=Level." }
                 }
 
-                h2 { "Claude" }
+                h2 { "Language model" }
                 label { class: "field",
-                    span { "Claude executable" }
-                    input {
-                        value: "{s.claude_bin.display()}",
-                        oninput: move |e| draft.write().claude_bin = PathBuf::from(e.value()),
+                    span { "Provider" }
+                    select {
+                        value: "{s.llm_provider.value()}",
+                        onchange: move |e| {
+                            draft.write().llm_provider = LlmProvider::from_value(&e.value());
+                        },
+                        option {
+                            value: "claude",
+                            selected: s.llm_provider == LlmProvider::Claude,
+                            "Claude (Claude Code CLI)"
+                        }
+                        option {
+                            value: "gemini",
+                            selected: s.llm_provider == LlmProvider::Gemini,
+                            "Gemini (Gemini CLI)"
+                        }
+                        option {
+                            value: "antigravity",
+                            selected: s.llm_provider == LlmProvider::Antigravity,
+                            "Antigravity (agy CLI)"
+                        }
                     }
                 }
-                label { class: "field",
-                    span { "Model" }
-                    input {
-                        placeholder: "Default model",
-                        value: "{s.claude_model.clone().unwrap_or_default()}",
-                        oninput: move |e| draft.write().claude_model = non_empty(&e.value()),
-                    }
+                match s.llm_provider {
+                    LlmProvider::Claude => rsx! {
+                        label { class: "field",
+                            span { "Claude executable" }
+                            input {
+                                value: "{s.claude_bin.display()}",
+                                oninput: move |e| draft.write().claude_bin = PathBuf::from(e.value()),
+                            }
+                        }
+                        label { class: "field",
+                            span { "Model" }
+                            input {
+                                placeholder: "Default model",
+                                value: "{s.claude_model.clone().unwrap_or_default()}",
+                                oninput: move |e| draft.write().claude_model = non_empty(&e.value()),
+                            }
+                        }
+                    },
+                    LlmProvider::Gemini => rsx! {
+                        label { class: "field",
+                            span { "Gemini executable" }
+                            input {
+                                value: "{s.gemini_bin.display()}",
+                                oninput: move |e| draft.write().gemini_bin = PathBuf::from(e.value()),
+                            }
+                        }
+                        label { class: "field",
+                            span { "Model" }
+                            input {
+                                placeholder: "Default model (e.g. gemini-2.5-pro)",
+                                value: "{s.gemini_model.clone().unwrap_or_default()}",
+                                oninput: move |e| draft.write().gemini_model = non_empty(&e.value()),
+                            }
+                        }
+                    },
+                    LlmProvider::Antigravity => rsx! {
+                        label { class: "field",
+                            span { "Antigravity executable" }
+                            input {
+                                value: "{s.agy_bin.display()}",
+                                oninput: move |e| draft.write().agy_bin = PathBuf::from(e.value()),
+                            }
+                        }
+                        label { class: "field",
+                            span { "Model" }
+                            input {
+                                placeholder: "Default model (e.g. gemini-4-hydrogen-high)",
+                                value: "{s.agy_model.clone().unwrap_or_default()}",
+                                oninput: move |e| draft.write().agy_model = non_empty(&e.value()),
+                            }
+                        }
+                    },
                 }
 
                 div { class: "actions",

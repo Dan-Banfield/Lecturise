@@ -57,6 +57,34 @@ impl ThemeMode {
     }
 }
 
+/// Which LLM CLI generates study documents.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LlmProvider {
+    #[default]
+    Claude,
+    Gemini,
+    Antigravity,
+}
+
+impl LlmProvider {
+    pub fn value(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Gemini => "gemini",
+            Self::Antigravity => "antigravity",
+        }
+    }
+
+    pub fn from_value(v: &str) -> Self {
+        match v {
+            "gemini" => Self::Gemini,
+            "antigravity" | "agy" => Self::Antigravity,
+            _ => Self::Claude,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -70,8 +98,13 @@ pub struct Settings {
     pub whisper_model: String,
     pub background_default: String,
     pub background_per_course: BTreeMap<String, String>,
+    pub llm_provider: LlmProvider,
     pub claude_bin: PathBuf,
     pub claude_model: Option<String>,
+    pub gemini_bin: PathBuf,
+    pub gemini_model: Option<String>,
+    pub agy_bin: PathBuf,
+    pub agy_model: Option<String>,
 }
 
 impl Default for Settings {
@@ -86,8 +119,13 @@ impl Default for Settings {
             whisper_model: MODEL_DEFAULT.to_string(),
             background_default: DEFAULT_BACKGROUND.to_string(),
             background_per_course: BTreeMap::new(),
+            llm_provider: LlmProvider::Claude,
             claude_bin: PathBuf::from("claude"),
             claude_model: None,
+            gemini_bin: PathBuf::from("gemini"),
+            gemini_model: None,
+            agy_bin: PathBuf::from("agy"),
+            agy_model: None,
         }
     }
 }
@@ -256,5 +294,46 @@ mod tests {
         };
         s.normalize();
         assert_eq!(s.library_root, dirs::home_dir().unwrap().join("Mem"));
+    }
+
+    #[test]
+    fn llm_provider_defaults_to_claude_and_roundtrips() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        std::fs::write(&p, "keep_audio = true\n").unwrap();
+        let loaded = Settings::load_from(&p).unwrap();
+        assert_eq!(loaded.llm_provider, LlmProvider::Claude);
+        assert_eq!(loaded.gemini_bin, PathBuf::from("gemini"));
+        assert_eq!(loaded.gemini_model, None);
+        assert_eq!(loaded.agy_bin, PathBuf::from("agy"));
+        assert_eq!(loaded.agy_model, None);
+
+        let s = Settings {
+            llm_provider: LlmProvider::Gemini,
+            gemini_bin: PathBuf::from("/usr/local/bin/gemini"),
+            gemini_model: Some("gemini-2.5-pro".into()),
+            ..Settings::default()
+        };
+        s.save_to(&p).unwrap();
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(raw.contains("llm_provider = \"gemini\""));
+        assert_eq!(Settings::load_from(&p).unwrap(), s);
+
+        let agy = Settings {
+            llm_provider: LlmProvider::Antigravity,
+            agy_bin: PathBuf::from("/usr/bin/agy"),
+            agy_model: Some("gemini-4-hydrogen-high".into()),
+            ..Settings::default()
+        };
+        agy.save_to(&p).unwrap();
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(raw.contains("llm_provider = \"antigravity\""));
+        assert_eq!(Settings::load_from(&p).unwrap(), agy);
+
+        assert_eq!(LlmProvider::from_value("gemini"), LlmProvider::Gemini);
+        assert_eq!(LlmProvider::from_value("antigravity"), LlmProvider::Antigravity);
+        assert_eq!(LlmProvider::from_value("agy"), LlmProvider::Antigravity);
+        assert_eq!(LlmProvider::from_value("claude"), LlmProvider::Claude);
+        assert_eq!(LlmProvider::from_value("bogus"), LlmProvider::Claude);
     }
 }

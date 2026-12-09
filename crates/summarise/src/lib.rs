@@ -14,7 +14,7 @@ pub use pipeline::{
     assemble, generate,
 };
 pub use prompts::STYLE_GUIDE;
-pub use runner::{ClaudeRequest, CliRunner, Runner};
+pub use runner::{AgyRunner, ClaudeRequest, CliRunner, GeminiRunner, Runner};
 pub use sections::{primers, section};
 
 use library::Segment;
@@ -42,7 +42,15 @@ pub enum SummariseError {
     ClaudeMissing,
     #[error("Claude failed: {0}")]
     Claude(String),
-    #[error("unusable response from Claude: {0}")]
+    #[error("Gemini CLI not found — install the Gemini CLI and sign in")]
+    GeminiMissing,
+    #[error("Gemini failed: {0}")]
+    Gemini(String),
+    #[error("Antigravity CLI (agy) not found — install Antigravity CLI and sign in")]
+    AgyMissing,
+    #[error("Antigravity failed: {0}")]
+    Agy(String),
+    #[error("unusable response from model: {0}")]
     BadResponse(String),
     #[error("generated document is invalid: {}", format_issues(.0))]
     InvalidLmd(Vec<lmd::Issue>),

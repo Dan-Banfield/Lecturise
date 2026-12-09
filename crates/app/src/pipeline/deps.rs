@@ -7,14 +7,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use library::{Meta, Segment};
 use panopto::{Client, PanoptoError, Session, parse_lecture_url};
-use summarise::{CliRunner, GenContext, GenEvent, GenStore, SummariseError};
+use summarise::{AgyRunner, CliRunner, GeminiRunner, GenContext, GenEvent, GenStore, SummariseError};
 use tokio_util::sync::CancellationToken;
 use transcribe::{
     LARGE_V3_TURBO_Q5, ModelSpec, SMALL_EN_Q5_1, TINY, TranscribeError, TranscribeOptions,
     ensure_model, load_wav_16k_mono,
 };
 
-use crate::settings::{MODEL_TINY, MODEL_TURBO, Settings};
+use crate::settings::{LlmProvider, MODEL_TINY, MODEL_TURBO, Settings};
 
 /// Why a step stopped early.
 #[derive(Debug, Clone, PartialEq)]
@@ -242,11 +242,22 @@ impl Deps for RealDeps {
         on_event: &(dyn Fn(GenEvent) + Send + Sync),
         cancel: &CancellationToken,
     ) -> Result<String, StepError> {
-        let runner = CliRunner::new(&settings.claude_bin, settings.claude_model.clone());
-        Ok(
-            summarise::generate(&runner, ctx, &GenStore::new(dir), on_event, cancel.clone())
-                .await?,
-        )
+        let store = GenStore::new(dir);
+        let doc = match settings.llm_provider {
+            LlmProvider::Claude => {
+                let runner = CliRunner::new(&settings.claude_bin, settings.claude_model.clone());
+                summarise::generate(&runner, ctx, &store, on_event, cancel.clone()).await?
+            }
+            LlmProvider::Gemini => {
+                let runner = GeminiRunner::new(&settings.gemini_bin, settings.gemini_model.clone());
+                summarise::generate(&runner, ctx, &store, on_event, cancel.clone()).await?
+            }
+            LlmProvider::Antigravity => {
+                let runner = AgyRunner::new(&settings.agy_bin, settings.agy_model.clone());
+                summarise::generate(&runner, ctx, &store, on_event, cancel.clone()).await?
+            }
+        };
+        Ok(doc)
     }
 }
 

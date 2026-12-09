@@ -27,6 +27,7 @@ fn main() {
     let mode = settings::Settings::load().unwrap_or_default().theme;
     let window = WindowBuilder::new()
         .with_title("Lecturise")
+        .with_decorations(false)
         .with_theme(Some(theme::window_theme(mode)))
         .with_inner_size(LogicalSize::new(1200.0, 800.0));
     // Dioxus defaults to setting `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `GDK_BACKEND=x11` on
