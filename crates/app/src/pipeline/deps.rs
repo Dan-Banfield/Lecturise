@@ -119,7 +119,12 @@ fn models_dir() -> PathBuf {
 
 fn thread_count() -> i32 {
     let n = std::thread::available_parallelism().map_or(8, std::num::NonZero::get);
-    i32::try_from(n.min(8)).unwrap_or(8)
+    threads_for(n)
+}
+
+/// Physical cores are about half the logical ones; whisper gains nothing from hyper-threads.
+fn threads_for(logical: usize) -> i32 {
+    i32::try_from((logical / 2).clamp(1, 8)).unwrap_or(4)
 }
 
 impl Deps for RealDeps {
@@ -187,6 +192,8 @@ impl Deps for RealDeps {
 
         let opts = TranscribeOptions {
             threads: thread_count(),
+            gpu: true,
+            english_only: spec.english_only(),
             language: settings.language.clone(),
             initial_prompt: format!("{} — {}", meta.title, meta.course),
         };
@@ -203,7 +210,7 @@ impl Deps for RealDeps {
                 &model,
                 &samples,
                 &opts,
-                move |pct| sink(TranscribeProgress::Transcribing(pct as f32 / 100.0)),
+                move |f| sink(TranscribeProgress::Transcribing(f)),
                 abort,
             )
         })
@@ -237,6 +244,13 @@ impl Deps for RealDeps {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn thread_count_is_half_the_logical_cores_within_bounds() {
+        assert_eq!(threads_for(1), 1);
+        assert_eq!(threads_for(8), 4);
+        assert_eq!(threads_for(64), 8);
+    }
 
     #[tokio::test]
     async fn second_transcription_waits_and_can_be_cancelled() {
