@@ -178,7 +178,7 @@ core_packages() {
             echo "${pkgs}"
             ;;
         zypper)
-            local pkgs="git curl gcc gcc-c++ make pkg-config cmake clang clang-devel gtk3-devel libwebkit2gtk3-devel xdotool-devel libopenssl-devel"
+            local pkgs="git curl gcc gcc-c++ make pkg-config cmake clang clang-devel gtk3-devel webkit2gtk3-devel xdotool-devel libopenssl-devel"
             if ! command -v ffmpeg >/dev/null 2>&1; then
                 pkgs="${pkgs} ffmpeg"
             fi
@@ -279,13 +279,32 @@ rustc_meets_minimum() {
     return 1
 }
 
-ensure_rust() {
-    if [[ -d "${HOME}/.cargo/bin" && "${PATH}" != "${HOME}/.cargo/bin:"* ]]; then
-        export PATH="${HOME}/.cargo/bin:${PATH}"
+prepend_cargo_bin() {
+    local cargo_bin="${CARGO_HOME:-${HOME}/.cargo}/bin"
+    if [[ -d "${cargo_bin}" && "${PATH}" != "${cargo_bin}:"* ]]; then
+        export PATH="${cargo_bin}:${PATH}"
+        hash -r 2>/dev/null || true
     fi
+}
 
-    if rustc_meets_minimum && command -v cargo >/dev/null 2>&1; then
-        info "Using existing $(rustc --version)"
+rust_ready() {
+    command -v cargo >/dev/null 2>&1 || return 1
+    if command -v rustup >/dev/null 2>&1; then
+        RUSTUP_TOOLCHAIN=stable rustc_meets_minimum
+    else
+        rustc_meets_minimum
+    fi
+}
+
+ensure_rust() {
+    prepend_cargo_bin
+
+    if rust_ready; then
+        if command -v rustup >/dev/null 2>&1; then
+            info "Using existing $(RUSTUP_TOOLCHAIN=stable rustc --version)"
+        else
+            info "Using existing $(rustc --version)"
+        fi
         return 0
     fi
 
@@ -297,14 +316,20 @@ ensure_rust() {
         info "Installing Rust stable toolchain via rustup..."
         curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
             | sh -s -- -y --no-modify-path --default-toolchain stable --profile minimal < /dev/null
-        export PATH="${HOME}/.cargo/bin:${PATH}"
     fi
 
-    if ! rustc_meets_minimum || ! command -v cargo >/dev/null 2>&1; then
-        err "Rust ${MIN_RUST_MAJOR}.${MIN_RUST_MINOR}+ and cargo are required, but could not be configured."
+    prepend_cargo_bin
+    hash -r 2>/dev/null || true
+
+    if ! rust_ready; then
+        err "Rust ${MIN_RUST_MAJOR}.${MIN_RUST_MINOR}+ (stable) and cargo are required, but could not be configured."
         return 1
     fi
-    info "Using $(rustc --version)"
+    if command -v rustup >/dev/null 2>&1; then
+        info "Using $(RUSTUP_TOOLCHAIN=stable rustc --version)"
+    else
+        info "Using $(rustc --version)"
+    fi
 }
 
 is_lecturise_repo() {

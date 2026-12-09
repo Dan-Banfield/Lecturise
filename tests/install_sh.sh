@@ -54,7 +54,12 @@ make_stub() {
 
 run_test() {
     local name="$1"
-    if ( set -euo pipefail; "${name}" ); then
+    local rc=0
+    set +e
+    ( set -euo pipefail; "${name}" )
+    rc=$?
+    set -e
+    if [[ "${rc}" -eq 0 ]]; then
         printf 'PASS: %s\n' "${name}"
         PASS_COUNT=$((PASS_COUNT + 1))
     else
@@ -144,7 +149,8 @@ test_core_and_vulkan_packages_including_fedora_ffmpeg_guard() {
     assert_not_contains "${p}" "ffmpeg-free" "dnf omits ffmpeg-free when ffmpeg already present"
 
     p="$(PATH="${empty_dir}" core_packages zypper)"
-    assert_contains "${p}" "libwebkit2gtk3-devel" "zypper webkit"
+    assert_contains "${p}" "webkit2gtk3-devel" "zypper webkit"
+    assert_not_contains "${p}" "libwebkit2gtk3-devel" "zypper must not use nonexistent libwebkit2gtk3-devel"
     assert_contains "${p}" "xdotool-devel" "zypper xdotool-devel"
     assert_contains "${p}" "ffmpeg" "zypper ffmpeg when absent"
     assert_eq "$(vulkan_packages zypper)" "vulkan-headers vulkan-devel shaderc" "zypper vulkan"
@@ -173,9 +179,63 @@ test_ensure_rust_prepends_cargo_bin_over_stale_system_rustc() {
     make_stub "${fake_home}/.cargo/bin" "cargo" 'echo "cargo 1.90.0"'
 
     HOME="${fake_home}"
+    unset CARGO_HOME || true
     PATH="${fake_sys}:/usr/bin:/bin"
     ensure_rust
     assert_eq "$(command -v rustc)" "${fake_home}/.cargo/bin/rustc" "prepends cargo bin ahead of stale system rustc"
+}
+
+test_ensure_rust_respects_cargo_home_and_checks_stable_under_nightly() {
+    local custom_cargo="${TEST_TMP}/custom_cargo"
+    local state_file="${TEST_TMP}/stable_updated"
+    rm -f "${state_file}"
+
+    make_stub "${custom_cargo}/bin" "rustc" "
+if [[ \"\${RUSTUP_TOOLCHAIN:-}\" == 'stable' ]]; then
+    if [[ -f '${state_file}' ]]; then
+        echo 'rustc 1.90.0 (abc123456 2025-09-01)'
+    else
+        echo 'rustc 1.80.0 (051478957 2024-07-21)'
+    fi
+else
+    echo 'rustc 1.95.0-nightly (deadbeef0 2026-01-01)'
+fi
+"
+    make_stub "${custom_cargo}/bin" "cargo" 'echo "cargo 1.90.0"'
+    make_stub "${custom_cargo}/bin" "rustup" "
+if [[ \"\$1\" == 'toolchain' && \"\$2\" == 'install' && \"\$3\" == 'stable' ]]; then
+    touch '${state_file}'
+fi
+exit 0
+"
+
+    CARGO_HOME="${custom_cargo}"
+    PATH="/usr/bin:/bin"
+    ensure_rust
+    [[ -f "${state_file}" ]] || { echo "expected rustup toolchain install stable to run when stable < 1.85 even if nightly active" >&2; return 1; }
+    assert_eq "$(command -v rustc)" "${custom_cargo}/bin/rustc" "prepends CARGO_HOME/bin"
+}
+
+test_ensure_rust_prepends_cargo_bin_after_distro_rustup_update() {
+    local fake_sys="${TEST_TMP}/distro_rustup_sys"
+    local custom_cargo="${TEST_TMP}/distro_rustup_cargo"
+    rm -rf "${custom_cargo}"
+
+    make_stub "${fake_sys}" "rustc" 'echo "rustc 1.80.0 (051478957 2024-07-21)"'
+    make_stub "${fake_sys}" "rustup" "
+if [[ \"\$1\" == 'toolchain' && \"\$2\" == 'install' ]]; then
+    mkdir -p '${custom_cargo}/bin'
+    printf '#!/usr/bin/env bash\necho \"rustc 1.90.0 (abc123456 2025-09-01)\"\n' > '${custom_cargo}/bin/rustc'
+    printf '#!/usr/bin/env bash\necho \"cargo 1.90.0\"\n' > '${custom_cargo}/bin/cargo'
+    chmod +x '${custom_cargo}/bin/rustc' '${custom_cargo}/bin/cargo'
+fi
+exit 0
+"
+
+    CARGO_HOME="${custom_cargo}"
+    PATH="${fake_sys}:/usr/bin:/bin"
+    ensure_rust
+    assert_eq "$(command -v rustc)" "${custom_cargo}/bin/rustc" "prepends newly created CARGO_HOME/bin after distro rustup runs"
 }
 
 test_vulkan_fallback_to_cpu_when_glslc_missing() {
@@ -304,6 +364,8 @@ run_test test_detect_pkg_manager
 run_test test_core_and_vulkan_packages_including_fedora_ffmpeg_guard
 run_test test_rustc_version_comparison
 run_test test_ensure_rust_prepends_cargo_bin_over_stale_system_rustc
+run_test test_ensure_rust_respects_cargo_home_and_checks_stable_under_nightly
+run_test test_ensure_rust_prepends_cargo_bin_after_distro_rustup_update
 run_test test_vulkan_fallback_to_cpu_when_glslc_missing
 run_test test_check_environment_refuses_sudo_user
 run_test test_piped_execution_runs_help_under_strict_mode
