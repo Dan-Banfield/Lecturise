@@ -14,7 +14,13 @@ The design leans on learning science: retrieval practice, confidence calibration
 ## Requirements (Arch Linux)
 
 ```
-sudo pacman -S webkit2gtk-4.1 gtk3 xdotool ffmpeg cmake clang
+sudo pacman -S webkit2gtk-4.1 gtk3 xdotool ffmpeg cmake clang vulkan-headers vulkan-icd-loader shaderc
+```
+
+Transcription runs on the GPU through Vulkan, so you also need a Vulkan driver for your GPU (for example `vulkan-intel`). The first build compiles the Vulkan shaders and takes several minutes. With no Vulkan device at runtime, whisper.cpp falls back to the CPU by itself. For a CPU-only build, skip the three Vulkan packages and build with `--no-default-features`:
+
+```
+cargo run --release -p lecturise --no-default-features
 ```
 
 `xdotool` provides `libxdo`, which Dioxus desktop links against; without it the build or launch fails with a link error.
@@ -35,7 +41,7 @@ cargo run --release -p lecturise
 1. **Settings.** Open Settings and check:
    - Host: your Recap host. Default is `https://newcastle.cloud.panopto.eu`. It also updates when you paste a lecture link.
    - Default background level: how much the document assumes you know (default: second-year Computer Science undergraduate). You can override it per course.
-   - Whisper model: "Large v3 turbo" (accurate, default) or "Tiny" (fast, rough).
+   - Whisper model: "Small English" (fast, default; English only), "Large v3 turbo" (most accurate, much slower) or "Tiny" (fastest, rough). English-only models ignore the spoken-language setting.
    - Keep audio: off by default; the downloaded audio is deleted after transcription.
    - Write study documents in English: on by default; turn it off to keep the lecture's language.
    - Library folder, spoken language (blank auto-detects) and the Claude executable and model are there too.

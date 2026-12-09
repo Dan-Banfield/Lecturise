@@ -6,6 +6,8 @@ edition = "2024"
 [features]
 default = []
 integration = []
+# Run whisper on the GPU through Vulkan (needs vulkan-headers + a Vulkan driver at build time).
+vulkan = ["whisper-rs/vulkan"]
 
 [dependencies]
 library = { path = "../library" }
