@@ -75,8 +75,20 @@ pub fn transcribe(
         last = segment_fraction(seg.end_timestamp, total_secs, last);
         (in_segments.borrow_mut())(last);
     });
-    let abort = Arc::clone(&cancel);
-    params.set_abort_callback_safe(move || abort.load(Ordering::Relaxed));
+    // `whisper-rs` 0.16's `set_abort_callback_safe` has UB: it double-boxes into
+    // `Box<Box<dyn FnMut() -> bool>>` but registers `trampoline::<F>`, so the trampoline
+    // reads out-of-bounds heap memory as `F` and spuriously aborts with error code -6.
+    // Pass `&*cancel` directly through the C callback instead (no extra allocation or leak).
+    unsafe extern "C" fn should_abort(user_data: *mut std::ffi::c_void) -> bool {
+        // SAFETY: `user_data` points to `cancel`'s `AtomicBool`, which outlives `state.full`.
+        unsafe { (*(user_data as *const AtomicBool)).load(Ordering::Relaxed) }
+    }
+    // SAFETY: `cancel` is an `Arc<AtomicBool>` alive for the whole `state.full` call, and
+    // `AtomicBool` is `Sync` across whisper.cpp's worker threads.
+    unsafe {
+        params.set_abort_callback(Some(should_abort));
+        params.set_abort_callback_user_data((&*cancel as *const AtomicBool).cast_mut().cast());
+    }
 
     let run = state.full(params, samples);
     if cancel.load(Ordering::Relaxed) {
