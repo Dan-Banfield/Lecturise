@@ -33,6 +33,19 @@ pub fn App() -> Element {
         }
         spawn(auth::restore_session());
     });
+    // Always an explicit `data-theme` (see `theme`), and the GTK window follows so native
+    // controls and scrollbars match.
+    use_effect(|| {
+        let mode = SETTINGS.read().theme;
+        let js = format!(
+            "document.documentElement.setAttribute('data-theme', '{}');",
+            crate::theme::effective(mode)
+        );
+        let _ = document::eval(&js);
+        dioxus::desktop::window()
+            .window
+            .set_theme(Some(crate::theme::window_theme(mode)));
+    });
     let deps = use_resource(|| async {
         let settings = SETTINGS.peek().clone();
         tokio::task::spawn_blocking(move || check_deps(&settings))

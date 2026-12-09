@@ -1,4 +1,96 @@
-//! App stylesheet, injected into the webview head at launch.
+//! App stylesheet, injected into the webview head at launch, and theme resolution.
+//!
+//! WebKitGTK does not follow the desktop's dark-mode setting (the freedesktop portal or
+//! GNOME's `color-scheme`), so `prefers-color-scheme` cannot be trusted. The system choice is
+//! read here instead and the page always gets an explicit `data-theme`.
+
+use std::sync::OnceLock;
+
+use crate::settings::ThemeMode;
+
+/// The theme actually shown: `"dark"` or `"light"`.
+pub fn effective(mode: ThemeMode) -> &'static str {
+    match mode {
+        ThemeMode::Dark => "dark",
+        ThemeMode::Light => "light",
+        ThemeMode::System if system_prefers_dark() => "dark",
+        ThemeMode::System => "light",
+    }
+}
+
+pub fn window_theme(mode: ThemeMode) -> tao::window::Theme {
+    match effective(mode) {
+        "dark" => tao::window::Theme::Dark,
+        _ => tao::window::Theme::Light,
+    }
+}
+
+/// Read once at startup; later desktop changes take effect on the next launch.
+fn system_prefers_dark() -> bool {
+    static DARK: OnceLock<bool> = OnceLock::new();
+    *DARK.get_or_init(detect_dark)
+}
+
+#[cfg(target_os = "linux")]
+fn detect_dark() -> bool {
+    match portal_color_scheme() {
+        Some(1) => true,
+        Some(2) => false,
+        _ => gnome_prefers_dark().unwrap_or(false),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn detect_dark() -> bool {
+    false
+}
+
+/// `org.freedesktop.appearance color-scheme`: 0 no preference, 1 dark, 2 light.
+#[cfg(target_os = "linux")]
+fn portal_color_scheme() -> Option<u32> {
+    use gio::glib::{Variant, VariantTy, prelude::*};
+    let conn = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
+    let args = ("org.freedesktop.appearance", "color-scheme").to_variant();
+    // `ReadOne` is portal v2; older portals only have `Read`, which wraps the value once more.
+    let reply = ["ReadOne", "Read"].into_iter().find_map(|method| {
+        conn.call_sync(
+            Some("org.freedesktop.portal.Desktop"),
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings",
+            method,
+            Some(&args),
+            Some(VariantTy::new("(v)").ok()?),
+            gio::DBusCallFlags::NONE,
+            1000,
+            gio::Cancellable::NONE,
+        )
+        .ok()
+    })?;
+    let mut value: Variant = reply.child_value(0);
+    while let Some(inner) = value.as_variant() {
+        value = inner;
+    }
+    value.get::<u32>()
+}
+
+/// GNOME's `color-scheme`, else a GTK theme whose name says dark.
+#[cfg(target_os = "linux")]
+fn gnome_prefers_dark() -> Option<bool> {
+    use gio::prelude::*;
+    const SCHEMA: &str = "org.gnome.desktop.interface";
+    let schema = gio::SettingsSchemaSource::default()?.lookup(SCHEMA, true)?;
+    let settings = gio::Settings::new(SCHEMA);
+    if schema.has_key("color-scheme") {
+        match settings.string("color-scheme").as_str() {
+            "prefer-dark" => return Some(true),
+            "prefer-light" => return Some(false),
+            _ => {}
+        }
+    }
+    schema
+        .has_key("gtk-theme")
+        .then(|| settings.string("gtk-theme").to_lowercase().contains("dark"))
+}
 
 pub const APP_CSS: &str = r#"
 :root {
@@ -23,7 +115,7 @@ pub const APP_CSS: &str = r#"
   --radius: 10px;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --accent: #7c89ff;
     --accent-hover: #939eff;
     --on-accent: #101322;
@@ -40,8 +132,29 @@ pub const APP_CSS: &str = r#"
     --warn-text: #f0d9a8;
     --ok: #5fcf8b;
     --err: #ff8a80;
+    color-scheme: dark;
   }
 }
+:root[data-theme="dark"] {
+  --accent: #7c89ff;
+  --accent-hover: #939eff;
+  --on-accent: #101322;
+  --bg: #15171c;
+  --surface: #1d2027;
+  --sidebar: #181a20;
+  --border: #2b2f39;
+  --text: #e6e8ee;
+  --muted: #9399a8;
+  --hover: rgba(124, 137, 255, 0.10);
+  --active: rgba(124, 137, 255, 0.18);
+  --warn-bg: #2b2415;
+  --warn-border: #5a4a22;
+  --warn-text: #f0d9a8;
+  --ok: #5fcf8b;
+  --err: #ff8a80;
+  color-scheme: dark;
+}
+:root[data-theme="light"] { color-scheme: light; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
@@ -187,7 +300,7 @@ input[type=search] { -webkit-appearance: none; appearance: none; }
 .viewer-actions { display: flex; align-items: center; gap: var(--s1); }
 .viewer-actions button { padding: 6px 14px; }
 .viewer-body { flex: 1; min-height: 0; display: flex; gap: var(--s2); }
-.doc-frame { flex: 1; min-width: 0; height: 100%; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; }
+.doc-frame { flex: 1; min-width: 0; height: 100%; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .toc, .transcript {
   flex: none; overflow-y: auto; background: var(--surface);
   border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s2);

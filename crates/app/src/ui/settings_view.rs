@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use dioxus::prelude::*;
 
-use crate::settings::{MODEL_DEFAULT, MODEL_TINY, MODEL_TURBO, Settings};
+use crate::settings::{MODEL_DEFAULT, MODEL_TINY, MODEL_TURBO, Settings, ThemeMode};
 use crate::state::{SETTINGS, SETTINGS_ERROR};
 
 /// `Course=Level` per line, as edited in the textarea.
@@ -54,6 +54,20 @@ pub fn SettingsView() -> Element {
         section { class: "screen",
             h1 { "Settings" }
             form { class: "card form", onsubmit: move |e| e.prevent_default(),
+                h2 { "Appearance" }
+                label { class: "field",
+                    span { "Theme" }
+                    select {
+                        value: "{s.theme.value()}",
+                        onchange: move |e| draft.write().theme = ThemeMode::from_value(&e.value()),
+                        option { value: "system", selected: s.theme == ThemeMode::System,
+                            "System (follow my device)"
+                        }
+                        option { value: "light", selected: s.theme == ThemeMode::Light, "Light" }
+                        option { value: "dark", selected: s.theme == ThemeMode::Dark, "Dark" }
+                    }
+                }
+
                 h2 { "Panopto" }
                 label { class: "field",
                     span { "Host" }
