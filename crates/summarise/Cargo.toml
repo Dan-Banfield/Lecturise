@@ -1,0 +1,22 @@
+[package]
+name = "summarise"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "fake-claude"
+path = "src/bin/fake_claude.rs"
+
+[dependencies]
+library = { path = "../library" }
+lmd = { path = "../lmd" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
+tokio-util.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "time"] }

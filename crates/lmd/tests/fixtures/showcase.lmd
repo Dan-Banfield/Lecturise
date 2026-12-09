@@ -1,0 +1,83 @@
++++
+title = "Showcase: every widget"
+course = "CSC2024"
+date = "2026-12-08"
+source = "https://newcastle.cloud.panopto.eu/Panopto/Pages/Viewer.aspx?id=abc"
+duration = "50:12"
++++
+
+# Sorting and Complexity
+
+This page uses every widget kind. Inline math like $O(n \log n)$ and display math both work.
+
+$$T(n) = 2T\left(\frac{n}{2}\right) + n$$
+
+```widget:pretest
+{"questions":[{"question":"What is the worst-case time of merge sort?","options":["$O(n)$","$O(n \\log n)$","$O(n^2)$"],"answer":1,"explanations":["Too fast; you must at least merge.","Correct: log n levels, n work each.","That is quicksort's worst case."]}]}
+```
+
+## Prerequisites
+
+```widget:primer
+{"title":"Logarithms in one minute","body":"$\\log_2 n$ is how many times you can halve $n$ before reaching 1.\n\n- $\\log_2 8 = 3$\n- $\\log_2 1024 = 10$"}
+```
+
+```widget:callout
+{"style":"note","title":"Remember","body":"Merge sort is **stable**; quicksort usually is not."}
+```
+
+```widget:callout
+{"style":"warning","body":"Recursion without a base case never terminates."}
+```
+
+```widget:callout
+{"style":"misconception","title":"Common misconception","body":"Big-O is not the same as running time; it is an upper bound on growth."}
+```
+
+```widget:callout
+{"style":"example","body":"Sorting `[3, 1, 2]` gives `[1, 2, 3]`."}
+```
+
+## Practice
+
+```widget:quiz
+{"question":"Which sort is stable?","options":["Merge sort","Heap sort","Quick sort (typical)"],"answer":0,"explanations":["Equal keys keep their order when merging left first.","Heap operations reorder equal keys.","Partitioning swaps distant elements."]}
+```
+
+```widget:mixed
+{"questions":[{"question":"Space used by merge sort?","options":["$O(1)$","$O(n)$"],"answer":1,"explanations":["It needs a buffer.","The merge buffer is linear."]},{"question":"Best case of insertion sort?","options":["$O(n)$","$O(n^2)$"],"answer":0,"explanations":["Already sorted: one pass.","That is the worst case."]}]}
+```
+
+```widget:explain
+{"prompt":"In your own words, why does merge sort take $O(n \\log n)$?","model_answer":"The array is halved $\\log n$ times, and each level does $n$ work to merge, so the total is $n \\log n$."}
+```
+
+```widget:worked
+{"title":"Merging two sorted lists","steps":["Compare the heads: `1` and `2`.","Take `1`; compare `3` and `2`.","Take `2`; compare `3` and `4`.","Take `3`, then append the rest."],"faded":[{"text":"The smaller head of `[5, 6]` and `[4, 9]` is ____.","blank":"4"},{"text":"After taking it, the next comparison is `5` vs ____.","blank":"9"}]}
+```
+
+## Explore
+
+```widget:slider
+{"vars":[{"name":"n","min":1,"max":64,"step":1,"value":8}],"expr":"n * log(n) / log(2)","label":"Comparisons $n \\log_2 n$","plot":{"x":"n","from":1,"to":64}}
+```
+
+```widget:slider
+{"vars":[{"name":"a","min":-3,"max":3,"step":0.1,"value":1},{"name":"b","min":-3,"max":3,"step":0.1,"value":0.5}],"expr":"sqrt(abs(a)) + b^2 - min(a, b) * pi","label":"$f(a,b)$"}
+```
+
+```widget:diagram
+{"mermaid":"graph TD\n  A[Split] --> B[Sort left]\n  A --> C[Sort right]\n  B --> D[Merge]\n  C --> D","caption":"Merge sort **recursion**"}
+```
+
+## Review
+
+```widget:flashcards
+{"cards":[{"id":"stable","front":"Stable sort?","back":"Keeps equal keys in order."},{"id":"inplace","front":"In-place?","back":"$O(1)$ extra space."},{"id":"dc","front":"Divide and conquer?","back":"Split, solve, combine."}]}
+```
+
+```widget:sandbox
+{"html":"<body style='font-family:sans-serif'><button id=b>Click me</button> <span id=o></span><script>var n=0;document.getElementById('b').onclick=function(){document.getElementById('o').textContent=++n}</script></body>","height":120}
+```
+
+That is all.

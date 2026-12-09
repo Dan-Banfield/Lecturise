@@ -2,3 +2,5 @@
 *.wav
 *.bin
 .superpowers/
+/target-vk
+docs/superpowers/

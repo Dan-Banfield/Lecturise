@@ -1,0 +1,36 @@
+[package]
+name = "lecturise"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "lecturise"
+path = "src/main.rs"
+
+[features]
+# Transcribe on the GPU through Vulkan. Build with `--no-default-features` for CPU only.
+default = ["gpu"]
+gpu = ["transcribe/vulkan"]
+
+[dependencies]
+dioxus.workspace = true
+dirs.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time", "sync", "process"] }
+tokio-util.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+cookie = "0.18"
+tao = "0.34"
+wry = "0.53"
+toml.workspace = true
+library = { path = "../library" }
+panopto = { path = "../panopto" }
+transcribe = { path = "../transcribe" }
+summarise = { path = "../summarise" }
+lmd = { path = "../lmd" }
+
+[dev-dependencies]
+tempfile.workspace = true
