@@ -10,10 +10,12 @@ use panopto::{Client, PanoptoError, Session, parse_lecture_url};
 use summarise::{CliRunner, GenContext, GenEvent, GenStore, SummariseError};
 use tokio_util::sync::CancellationToken;
 use transcribe::{
-    LARGE_V3_TURBO_Q5, TINY, TranscribeError, TranscribeOptions, ensure_model, load_wav_16k_mono,
+    LARGE_V3_TURBO_Q5, ModelSpec, SMALL_EN_Q5_1, TINY, TranscribeError, TranscribeOptions,
+    ensure_model, load_wav_16k_mono,
 };
 
-use crate::settings::{MODEL_TINY, Settings};
+use crate::settings::{MODEL_TINY, MODEL_TURBO, Settings};
+
 /// Why a step stopped early.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StepError {
@@ -61,6 +63,8 @@ impl From<SummariseError> for StepError {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TranscribeProgress {
     ModelDownload(f32),
+    /// The model is on disk and is being loaded into memory (or onto the GPU).
+    Loading,
     Transcribing(f32),
     /// Another job is transcribing; this one queues behind it.
     Waiting,
@@ -115,6 +119,15 @@ fn models_dir() -> PathBuf {
         .unwrap_or_default()
         .join("lecturise")
         .join("models")
+}
+
+/// Unknown names fall back to the default, small.en.
+fn model_spec(name: &str) -> &'static ModelSpec {
+    match name {
+        MODEL_TINY => &TINY,
+        MODEL_TURBO => &LARGE_V3_TURBO_Q5,
+        _ => &SMALL_EN_Q5_1,
+    }
 }
 
 fn thread_count() -> i32 {
@@ -173,11 +186,7 @@ impl Deps for RealDeps {
                 p
             }
         };
-        let spec = if settings.whisper_model == MODEL_TINY {
-            &TINY
-        } else {
-            &LARGE_V3_TURBO_Q5
-        };
+        let spec = model_spec(&settings.whisper_model);
         let sink = Arc::clone(&on_progress);
         let models = models_dir();
         let model = tokio::select! {
@@ -185,6 +194,7 @@ impl Deps for RealDeps {
             () = cancel.cancelled() => return Err(StepError::Cancelled),
         };
 
+        on_progress(TranscribeProgress::Loading);
         let wav = audio.to_owned();
         let samples = tokio::task::spawn_blocking(move || load_wav_16k_mono(&wav))
             .await
@@ -244,6 +254,17 @@ impl Deps for RealDeps {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn model_names_map_to_specs_and_unknown_falls_back_to_small_en() {
+        assert_eq!(model_spec("tiny").name, "tiny");
+        assert_eq!(
+            model_spec("large-v3-turbo-q5_0").name,
+            "large-v3-turbo-q5_0"
+        );
+        assert_eq!(model_spec("small.en-q5_1").name, "small.en-q5_1");
+        assert_eq!(model_spec("whatever").name, "small.en-q5_1");
+    }
 
     #[test]
     fn thread_count_is_half_the_logical_cores_within_bounds() {

@@ -12,9 +12,13 @@ mod throttle;
 use library::Step;
 
 pub use job::format_duration;
-pub use launch::{JOBS, cancel_job, is_live, restart_from, resume_job, retry_from, start_job, try_again};
+pub use launch::{
+    JOBS, cancel_job, is_live, restart_from, resume_job, retry_from, start_job, try_again,
+};
 
-pub const MODEL_DOWNLOAD_DETAIL: &str = "Downloading speech model (one-time, 574 MB)";
+pub const MODEL_DOWNLOAD_DETAIL: &str = "Downloading speech model (one-time)";
+pub const LOADING_DETAIL: &str = "Loading speech model…";
+pub const TRANSCRIBING_DETAIL: &str = "Transcribing…";
 pub const SIGN_IN_MESSAGE: &str = "Signed out of Recap — sign in again";
 
 #[derive(Debug, Clone, PartialEq)]

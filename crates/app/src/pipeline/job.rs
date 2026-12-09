@@ -16,9 +16,11 @@ use summarise::{GenContext, GenEvent};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 
-use super::throttle::SharedThrottle;
 use super::deps::{Deps, StepError, TranscribeProgress};
-use super::{JobEvent, MODEL_DOWNLOAD_DETAIL, SIGN_IN_MESSAGE};
+use super::throttle::SharedThrottle;
+use super::{
+    JobEvent, LOADING_DETAIL, MODEL_DOWNLOAD_DETAIL, SIGN_IN_MESSAGE, TRANSCRIBING_DETAIL,
+};
 use crate::settings::Settings;
 
 const INVALID_DOCUMENT: &str = "Generated document is invalid — regenerating will fix it";
@@ -265,13 +267,17 @@ impl Job<'_> {
                     let _ = tx.send(JobEvent::Progress(step, f));
                 }
             }
+            TranscribeProgress::Loading => {
+                downloading.store(true, Ordering::Relaxed);
+                let _ = tx.send(JobEvent::Detail(step, LOADING_DETAIL.to_string()));
+            }
             TranscribeProgress::Waiting => {
                 downloading.store(true, Ordering::Relaxed);
                 let _ = tx.send(JobEvent::Detail(step, WAITING_DETAIL.to_string()));
             }
             TranscribeProgress::Transcribing(f) => {
                 if downloading.swap(false, Ordering::Relaxed) {
-                    let _ = tx.send(JobEvent::Detail(step, "Transcribing".to_string()));
+                    let _ = tx.send(JobEvent::Detail(step, TRANSCRIBING_DETAIL.to_string()));
                 }
                 if throttle.allow(f) {
                     let _ = tx.send(JobEvent::Progress(step, f));
@@ -640,6 +646,7 @@ mod tests {
                 .unwrap()
                 .push(settings.language.clone());
             on_progress(TranscribeProgress::ModelDownload(0.5));
+            on_progress(TranscribeProgress::Loading);
             on_progress(TranscribeProgress::Transcribing(0.25));
             Ok(Transcript {
                 segments: vec![Segment {
@@ -764,7 +771,13 @@ mod tests {
             Step::Transcribe,
             MODEL_DOWNLOAD_DETAIL.into()
         )));
-        assert!(events.contains(&JobEvent::Detail(Step::Transcribe, "Transcribing".into())));
+        let detail_at = |d: &str| {
+            events
+                .iter()
+                .position(|e| *e == JobEvent::Detail(Step::Transcribe, d.into()))
+        };
+        let (loading, transcribing) = (detail_at(LOADING_DETAIL), detail_at(TRANSCRIBING_DETAIL));
+        assert!(loading.is_some() && loading < transcribing, "{events:?}");
         assert_eq!(fake.called(), ["download", "transcribe", "generate"]);
 
         let m = Meta::load(d.path()).unwrap();
@@ -1149,10 +1162,20 @@ mod tests {
     #[test]
     fn reset_failed_only_flips_the_failed_step() {
         let mut m = meta();
-        for st in [Step::Download, Step::Transcribe, Step::Outline, Step::Sections] {
+        for st in [
+            Step::Download,
+            Step::Transcribe,
+            Step::Outline,
+            Step::Sections,
+        ] {
             m.steps.insert(st, StepState::Done);
         }
-        m.steps.insert(Step::Coverage, StepState::Failed { message: "x".into() });
+        m.steps.insert(
+            Step::Coverage,
+            StepState::Failed {
+                message: "x".into(),
+            },
+        );
         let d = dir_with(&m);
         let gen_dir = d.path().join(GEN_DIR);
         std::fs::create_dir_all(&gen_dir).unwrap();
