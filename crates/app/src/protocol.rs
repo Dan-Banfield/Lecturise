@@ -46,11 +46,44 @@ fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// The `theme` query parameter, when it names a known theme.
+fn requested_theme(url: &str) -> Option<&'static str> {
+    let query = url.split('#').next()?.split_once('?')?.1;
+    query.split('&').find_map(|pair| match pair {
+        "theme=dark" => Some("dark"),
+        "theme=light" => Some("light"),
+        _ => None,
+    })
+}
+
+/// Sets `data-theme` on the document's `<html>` element (the stylesheet keys off it), replacing
+/// any it was rendered with. Bodies without an `<html` tag are returned unchanged.
+fn apply_theme(html: Vec<u8>, theme: &str) -> Vec<u8> {
+    let mut text = match String::from_utf8(html) {
+        Ok(text) => text,
+        Err(e) => return e.into_bytes(),
+    };
+    if let Some(start) = text.find("<html") {
+        let end = start + text[start..].find('>').unwrap_or(5);
+        let tag = &text[start..end];
+        let cleaned = [" data-theme=\"dark\"", " data-theme=\"light\""]
+            .into_iter()
+            .fold(tag.to_string(), |t, attr| t.replace(attr, ""));
+        let replaced = format!("{cleaned} data-theme=\"{theme}\"");
+        text.replace_range(start..end, &replaced);
+    }
+    text.into_bytes()
+}
+
 /// Builds the response for `url` against the library at `root`.
 pub fn respond(root: &Path, url: &str) -> Response<Cow<'static, [u8]>> {
     let html = resolve(url).and_then(|id| {
         let entry = library::list(root).into_iter().find(|e| e.meta.id == id)?;
-        std::fs::read(entry.dir.join(library::HTML)).ok()
+        let body = std::fs::read(entry.dir.join(library::HTML)).ok()?;
+        Some(match requested_theme(url) {
+            Some(theme) => apply_theme(body, theme),
+            None => body,
+        })
     });
     let (status, content_type, body) = match html {
         Some(body) => (StatusCode::OK, "text/html; charset=utf-8", Cow::Owned(body)),
@@ -172,5 +205,44 @@ mod tests {
             "text/html; charset=utf-8"
         );
         assert_eq!(res.body().as_ref(), b"<p>hi");
+    }
+
+    #[test]
+    fn requested_theme_is_injected_into_the_html_tag() {
+        let root = tempfile::tempdir().unwrap();
+        lecture(
+            root.path(),
+            "x",
+            "<!DOCTYPE html>\n<html lang=\"en\">\n<body>hi</body></html>",
+        );
+        let res = respond(root.path(), "lecturise://lecture/x/lecture.html?theme=dark");
+        assert_eq!(
+            std::str::from_utf8(res.body()).unwrap(),
+            "<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"dark\">\n<body>hi</body></html>"
+        );
+        let plain = respond(
+            root.path(),
+            "lecturise://lecture/x/lecture.html?theme=bogus",
+        );
+        assert!(
+            !std::str::from_utf8(plain.body())
+                .unwrap()
+                .contains("data-theme")
+        );
+    }
+
+    #[test]
+    fn apply_theme_replaces_an_existing_theme() {
+        let out = apply_theme(
+            b"<html lang=\"en\" data-theme=\"dark\"><p>".to_vec(),
+            "light",
+        );
+        assert_eq!(out, b"<html lang=\"en\" data-theme=\"light\"><p>");
+        assert_eq!(apply_theme(b"<p>hi".to_vec(), "dark"), b"<p>hi");
+        assert_eq!(
+            requested_theme("lecturise://a?x=1&theme=light#t"),
+            Some("light")
+        );
+        assert_eq!(requested_theme("lecturise://a#theme=dark"), None);
     }
 }

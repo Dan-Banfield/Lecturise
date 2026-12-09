@@ -24,9 +24,43 @@ pub enum SettingsError {
     NoConfigDir,
 }
 
+/// Which colour scheme the app uses. `System` follows the operating system.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeMode {
+    /// Value for the `data-theme` attribute; `None` leaves the choice to the system.
+    pub fn attr(self) -> Option<&'static str> {
+        match self {
+            Self::System => None,
+            Self::Light => Some("light"),
+            Self::Dark => Some("dark"),
+        }
+    }
+
+    pub fn value(self) -> &'static str {
+        self.attr().unwrap_or("system")
+    }
+
+    pub fn from_value(v: &str) -> Self {
+        match v {
+            "light" => Self::Light,
+            "dark" => Self::Dark,
+            _ => Self::System,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub theme: ThemeMode,
     pub host: String,
     pub library_root: PathBuf,
     pub language: Option<String>,
@@ -43,6 +77,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            theme: ThemeMode::System,
             host: DEFAULT_HOST.to_string(),
             library_root: dirs::home_dir().unwrap_or_default().join("Lectures"),
             language: None,
@@ -132,6 +167,27 @@ mod tests {
         );
         assert_eq!(s.whisper_model, "small.en-q5_1");
         assert!(s.library_root.ends_with("Lectures"));
+    }
+
+    #[test]
+    fn theme_defaults_to_system_and_roundtrips() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.toml");
+        std::fs::write(&p, "keep_audio = true\n").unwrap();
+        assert_eq!(Settings::load_from(&p).unwrap().theme, ThemeMode::System);
+        let s = Settings {
+            theme: ThemeMode::Dark,
+            ..Settings::default()
+        };
+        s.save_to(&p).unwrap();
+        assert!(
+            std::fs::read_to_string(&p)
+                .unwrap()
+                .contains("theme = \"dark\"")
+        );
+        assert_eq!(Settings::load_from(&p).unwrap().theme, ThemeMode::Dark);
+        assert_eq!(ThemeMode::from_value("light"), ThemeMode::Light);
+        assert_eq!(ThemeMode::from_value("bogus"), ThemeMode::System);
     }
 
     #[test]

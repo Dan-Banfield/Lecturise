@@ -216,10 +216,13 @@ fn Document(id: String, dir: PathBuf, meta: Meta) -> Element {
         }
     });
 
+    // The theme is applied when the page is served, so documents generated before theming
+    // existed follow it too; changing it in Settings reloads the page (answers are restored).
     let src = format!(
-        "lecturise://lecture/{}/{}",
+        "lecturise://lecture/{}/{}?theme={}",
         encode_segment(&id),
-        library::HTML
+        library::HTML,
+        crate::theme::effective(SETTINGS.read().theme)
     );
     let folder_dir = dir.clone();
     let regen_id = id.clone();

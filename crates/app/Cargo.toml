@@ -32,5 +32,9 @@ transcribe = { path = "../transcribe" }
 summarise = { path = "../summarise" }
 lmd = { path = "../lmd" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Reads the desktop's dark-mode preference (already in the tree through GTK).
+gio = "0.18"
+
 [dev-dependencies]
 tempfile.workspace = true

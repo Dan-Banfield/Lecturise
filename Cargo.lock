@@ -2556,6 +2556,7 @@ dependencies = [
  "cookie",
  "dioxus",
  "dirs",
+ "gio",
  "library",
  "lmd",
  "panopto",

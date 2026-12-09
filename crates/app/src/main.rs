@@ -23,14 +23,22 @@ fn main() {
             }
         }
     }
+    // Applied before the first paint so a dark desktop never flashes light.
+    let mode = settings::Settings::load().unwrap_or_default().theme;
     let window = WindowBuilder::new()
         .with_title("Lecturise")
+        .with_theme(Some(theme::window_theme(mode)))
         .with_inner_size(LogicalSize::new(1200.0, 800.0));
     let cfg = Config::new()
         .with_menu(None)
         .with_asynchronous_custom_protocol("lecturise", protocol::handler)
         .with_window(window)
-        .with_custom_head(format!("<style>{}</style>", theme::APP_CSS));
+        .with_custom_head(format!(
+            "<script>document.documentElement.setAttribute('data-theme', '{}');</script>\
+             <style>{}</style>",
+            theme::effective(mode),
+            theme::APP_CSS
+        ));
     dioxus::LaunchBuilder::desktop()
         .with_cfg(cfg)
         .launch(ui::App);
