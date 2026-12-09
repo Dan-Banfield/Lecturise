@@ -24,6 +24,14 @@ pub const LARGE_V3_TURBO_Q5: ModelSpec = ModelSpec {
     size_bytes: 574_041_195,
 };
 
+pub const SMALL_EN_Q5_1: ModelSpec = ModelSpec {
+    name: "small.en-q5_1",
+    file: "ggml-small.en-q5_1.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin",
+    sha256: "bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30",
+    size_bytes: 190_098_681,
+};
+
 pub const TINY: ModelSpec = ModelSpec {
     name: "tiny",
     file: "ggml-tiny.bin",
@@ -31,6 +39,13 @@ pub const TINY: ModelSpec = ModelSpec {
     sha256: "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
     size_bytes: 77_691_713,
 };
+
+impl ModelSpec {
+    /// English-only models (`*.en`) cannot transcribe other languages.
+    pub fn english_only(&self) -> bool {
+        self.name.contains(".en")
+    }
+}
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -143,6 +158,14 @@ async fn download(
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn english_only_follows_the_en_suffix() {
+        assert!(SMALL_EN_Q5_1.english_only());
+        assert!(!LARGE_V3_TURBO_Q5.english_only());
+        assert!(!TINY.english_only());
+        assert_eq!(SMALL_EN_Q5_1.file, "ggml-small.en-q5_1.bin");
+    }
 
     #[tokio::test]
     async fn hash_mismatch_deletes_part() {

@@ -7,7 +7,7 @@ pub mod whisper;
 
 pub use audio::load_wav_16k_mono;
 pub use library::Segment;
-pub use model::{LARGE_V3_TURBO_Q5, ModelSpec, TINY, ensure_model};
+pub use model::{LARGE_V3_TURBO_Q5, ModelSpec, SMALL_EN_Q5_1, TINY, ensure_model};
 pub use output::{to_txt, write_outputs};
 pub use whisper::{TranscribeOptions, transcribe};
 
